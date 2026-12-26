@@ -81,13 +81,23 @@ export function dejaPresentes(ops, existantes) {
   for (const { o, t, sur } of paires) if (!out.has(o.id) && !pris.has(t.id)) { out.set(o.id, { t, sur }); pris.add(t.id); }
   return out;
 }
+// Lignes répétées dans le fichier lui-même. Renvoie Map(id → { ref, retirer }) ; retirer = proposition par défaut.
+export function repeteesDansFichier(ops) {
+  const out = new Map(), bases = new Map();
+  for (const o of [...ops].sort((a, b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0)) {
+    const l = bases.get(o.amount) || []; bases.set(o.amount, l);
+    const ref = l.find(b => ecartJours(o.date, b.date) <= 3 && semblables(o.label, b.label));
+    if (!ref) { l.push(o); continue; }
+    // Des identifiants bancaires différents signalent deux vraies opérations
+    out.set(o.id, { ref, retirer: o.fit && ref.fit ? o.fit === ref.fit : o.date === ref.date });
+  }
+  return out;
+}
 // Doublons déjà enregistrés : même montant, dates proches, libellés semblables.
 export function chercherDoublons(transactions) {
   const l = [...transactions].sort((a, b) => a.amount - b.amount || (a.date < b.date ? -1 : 1)), pris = new Set(), out = [];
   for (let i = 0; i < l.length; i++) for (let k = i + 1; k < l.length && l[k].amount === l[i].amount && ecartJours(l[k].date, l[i].date) <= 5; k++) {
     const a = l[i], b = l[k], memeCompte = cptDe(a) === cptDe(b); if (pris.has(a.id) || pris.has(b.id)) continue;
-    // Même jour, même compte, même relevé : deux vrais achats identiques
-    if (memeCompte && a.date === b.date && a.source === 'releve' && b.source === 'releve') continue;
     if (!memeCompte && a.date !== b.date) continue;
     if (!semblables(a.label, b.label)) continue;
     pris.add(a.id); pris.add(b.id); out.push([a, b]);

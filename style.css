@@ -133,3 +133,4 @@ label.bouton{display:inline-flex;align-items:center;white-space:nowrap}
 .tags{display:flex;flex-wrap:wrap;gap:.45rem}
 .tags button{min-height:36px;padding:.35rem .75rem;font-size:.9rem;font-weight:500;border-radius:99px}
 .tags button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--sur-accent)}
+[data-form=tri] .pied{position:sticky;bottom:-1.5rem;background:var(--surface);padding:1rem 0;border-top:1px solid var(--trait)}

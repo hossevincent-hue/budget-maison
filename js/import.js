@@ -63,14 +63,12 @@ const nettoyer = s => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, 200) 
 export function lireOfx(texte) {
   const ent = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
   const champ = (b, n) => { const r = b.match(new RegExp(`<${n}>([^<\\r\\n]*)`, 'i')); return r ? ent(r[1].trim()) : ''; };
-  const ops = [], vus = new Set();
+  const ops = [];
   for (const b of texte.split(/<STMTTRN>/i).slice(1)) {
     const bloc = b.split(/<\/STMTTRN>|<\/BANKTRANLIST>/i)[0];
     const date = lireDate(champ(bloc, 'DTPOSTED')), amount = lireMontant(champ(bloc, 'TRNAMT'));
     const nom = champ(bloc, 'NAME'), memo = champ(bloc, 'MEMO');
-    // Même identifiant bancaire, même jour, même montant : la banque a répété la ligne
-    const fit = champ(bloc, 'FITID'), cle = `${fit}|${date}|${amount}|${nom}|${memo}`; if (fit && vus.has(cle)) continue; vus.add(cle);
-    if (date && amount) ops.push({ date, amount, label: nettoyer(memo && !memo.includes(nom) ? `${nom} ${memo}` : memo || nom) });
+    if (date && amount) ops.push({ date, amount, fit: champ(bloc, 'FITID'), label: nettoyer(memo && !memo.includes(nom) ? `${nom} ${memo}` : memo || nom) });
   }
   const lb = texte.split(/<LEDGERBAL>/i)[1];
   const solde = lb ? { montant: lireMontant(champ(lb, 'BALAMT')), date: lireDate(champ(lb, 'DTASOF')) } : null;

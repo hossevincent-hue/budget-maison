@@ -354,33 +354,48 @@ function preparer(r, nom) {
   const lues = I.identifier(r.ops, S.cptImp), presentes = C.dejaPresentes(lues, S.tx.filter(t => C.cptDe(t) === S.cptImp));
   // Le même relevé est-il déjà rangé dans un autre compte ?
   const ailleurs = S.cpts.filter(c => c.id !== S.cptImp).map(c => { const k = new Set(S.tx.filter(t => C.cptDe(t) === c.id && t.source === 'releve').map(t => `${t.date}_${t.amount}`)); return { c, n: lues.filter(o => k.has(`${o.date}_${o.amount}`)).length }; }).sort((a, b) => b.n - a.n)[0];
+  const fichier = C.repeteesDansFichier(lues);
   const ops = lues.map(o => {
-    if (existe.has(o.id)) return { ...o, etat: 'deja', garder: false, cat: '', item: '' };
-    const p = presentes.get(o.id);
-    if (p?.sur) return { ...o, etat: 'double', garder: false, jumelle: p.t, cat: p.t.cat, item: p.t.item };
-    const doute = p?.t;
+    // Doublon repéré : dbl = { type, ref, retirer }. Le choix de l'utilisateur est dans o.choix ('retire' ou 'garde').
+    const p = presentes.get(o.id), f = fichier.get(o.id), e = existe.get(o.id);
+    const dbl = e ? { type: 'deja', ref: e, retirer: true } : p?.sur ? { type: 'date', ref: p.t, retirer: true } : f ? { type: 'fichier', ...f } : p ? { type: 'doute', ref: p.t, retirer: false } : null;
+    o = { ...o, dbl, garder: o.choix !== 'retire' };
+    if (dbl && dbl.type !== 'doute') return { ...o, etat: 'neuf', ...(dbl.ref.cat ? { cat: dbl.ref.cat, item: dbl.ref.item || '' } : C.devinerClassement(o.label, o.amount, S.tx.filter(t => C.cptDe(t) === S.cptImp), S.fam, cptId(S.cptImp)?.type)) };
     const m = mains.find(t => !pris.has(t.id) && t.amount === o.amount && Math.abs(C.ecartJours(t.date, o.date)) <= 5);
-    if (m) { pris.add(m.id); return { ...o, etat: 'main', manuel: m, garder: true, cat: m.cat, item: m.item }; }
+    if (m) { pris.add(m.id); return { ...o, etat: 'main', manuel: m, cat: m.cat, item: m.item }; }
     // Même montant en sens inverse sur un autre compte à vous : virement interne
     const jum = S.tx.find(t => !pris.has(t.id) && C.cptDe(t) !== S.cptImp && t.amount === -o.amount && Math.abs(C.ecartJours(t.date, o.date)) <= 4 && (t.cat === C.INTERNE || /\bVIR/.test(C.sansAccent(`${t.label} ${o.label}`))));
-    if (jum) { pris.add(jum.id); return { ...o, etat: 'neuf', garder: true, cat: C.INTERNE, item: '', jumeau: jum }; }
-    return { ...o, etat: 'neuf', garder: true, doute, ...C.devinerClassement(o.label, o.amount, S.tx.filter(t => C.cptDe(t) === S.cptImp), S.fam, cptId(S.cptImp)?.type) };
+    if (jum) { pris.add(jum.id); return { ...o, etat: 'neuf', cat: C.INTERNE, item: '', jumeau: jum }; }
+    return { ...o, etat: 'neuf', ...C.devinerClassement(o.label, o.amount, S.tx.filter(t => C.cptDe(t) === S.cptImp), S.fam, cptId(S.cptImp)?.type) };
   }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
   S.importe = { ...r, nom, ops, ailleurs: ailleurs && ailleurs.n >= 3 && ailleurs.n >= lues.length * 0.5 ? ailleurs : null };
 }
+// ---- Tri des doublons à la lecture du fichier ----
+const aTrier = () => (S.importe?.ops || []).filter(o => o.dbl && !o.choix);
+const MOTIFS = { fichier: 'Présente deux fois dans ce fichier', deja: 'Déjà importée', date: 'Déjà importée à une autre date', doute: 'Ressemble à une opération déjà importée' };
+const libTri = (n, k) => k === n ? `Conserver les ${n} lignes` : k ? `Conserver ${k} ligne${k > 1 ? 's' : ''}, supprimer ${n - k}` : `Supprimer ${n > 1 ? `les ${n} doublons` : 'le doublon'}`;
+function demanderTri(revoir) {
+  const l = revoir ? S.importe.ops.filter(o => o.dbl) : aTrier(); if (!l.length) return;
+  const garde = o => o.choix ? o.choix === 'garde' : !o.dbl.retirer, k = l.filter(garde).length;
+  ouvrir(h`<form data-form="tri"><h2>${l.length} ligne${l.length > 1 ? 's' : ''} en double dans ce relevé</h2><p>Voulez-vous les conserver ? Les lignes non cochées sont supprimées de la lecture et ne seront pas importées.</p>
+  <div class="outils"><button type="button" data-a="tri-tout" data-v="">Tout supprimer</button><button type="button" data-a="tri-tout" data-v="1">Tout conserver</button></div>
+  <div class="defile"><table class="t"><thead><tr><th>Conserver</th><th>Ligne du relevé</th><th class="d">Montant</th></tr></thead><tbody>${l.map(o => h`<tr><td><input type="checkbox" name="${o.id}" data-c="tri" aria-label="Conserver ${o.label}" ${garde(o) ? new Html('checked') : ''}></td><td class="lib">${C.dateFr(o.date)}, ${o.label}<br><span class="petit alerte">${MOTIFS[o.dbl.type]} : </span><span class="petit doux">${C.dateFr(o.dbl.ref.date)}, ${o.dbl.ref.label}</span></td><td class="d">${signe(o.amount)}</td></tr>`)}</tbody></table></div>
+  <div class="pied"><button type="button" class="gauche" data-a="annuler-import">Annuler l'import</button><button class="fort" id="ok-tri">${libTri(l.length, k)}</button></div></form>`);
+}
 function apercu() {
-  const r = S.importe, g = r.ops.filter(o => o.garder), deja = r.ops.filter(o => o.etat === 'deja').length, dbl = r.ops.filter(o => o.etat === 'double').length;
+  const r = S.importe, g = r.ops.filter(o => o.garder), retires = r.ops.filter(o => o.choix === 'retire').length, reste = aTrier().length;
   const chx = (k, t) => h`<label class="champ">${t}<select data-c="colonne" data-k="${k}"><option value="-1">Aucune</option>${Array.from({ length: Math.max(...r.lignes.slice(0, 50).map(l => l.length)) }, (_, i) => h`<option value="${i}" ${r.colonnes[k] === i ? new Html('selected') : ''}>${r.colonnes.titre >= 0 && r.lignes[r.colonnes.titre][i] || `Colonne ${i + 1}`}</option>`)}</select></label>`;
   const dates = r.ops.map(o => o.date).sort();
   return h`<section class="bloc"><div class="tete"><h2>${r.nom}</h2><button data-a="annuler-import">Annuler</button></div>
   ${r.lignes && h`<div class="grille">${chx('date', 'Date')}${chx('libelle', 'Libellé')}${chx('montant', 'Montant (une colonne)')}${chx('debit', 'Débit')}${chx('credit', 'Crédit')}</div>`}
   ${!r.ops.length ? h`<p class="alerte">${r.scan ? 'Ce PDF est une image scannée : aucun texte à lire. Téléchargez le relevé en OFX ou CSV depuis le site de votre banque.' : r.lignes ? 'Aucune opération reconnue. Vérifiez les colonnes choisies au-dessus.' : 'Aucune opération reconnue dans ce fichier. Essayez le format OFX ou CSV de votre banque.'}</p>` : h`
-  <p>${r.ops.length} opérations du ${C.dateFr(dates[0])} au ${C.dateFr(dates[dates.length - 1])}. Débits : <b class="num">${C.euros(r.ops.filter(o => o.amount < 0).reduce((a, o) => a + o.amount, 0))}</b>, crédits : <b class="num">${C.euros(r.ops.filter(o => o.amount > 0).reduce((a, o) => a + o.amount, 0))}</b>.${deja > 0 && ` ${deja} déjà importée${deja > 1 ? 's' : ''}, laissée${deja > 1 ? 's' : ''} de côté.`}${dbl > 0 && ` ${dbl} sans doute déjà enregistrée${dbl > 1 ? 's' : ''} à une autre date : décochée${dbl > 1 ? 's' : ''}, à vérifier.`}</p>
+  <p>${r.ops.length} opérations du ${C.dateFr(dates[0])} au ${C.dateFr(dates[dates.length - 1])}. Débits : <b class="num">${C.euros(r.ops.filter(o => o.amount < 0).reduce((a, o) => a + o.amount, 0))}</b>, crédits : <b class="num">${C.euros(r.ops.filter(o => o.amount > 0).reduce((a, o) => a + o.amount, 0))}</b>.</p>
+  ${reste > 0 ? h`<div class="avis mal"><p>${reste} ligne${reste > 1 ? 's' : ''} en double : choisissez de les conserver ou de les supprimer.</p><button data-a="trier">Choisir</button></div>` : r.ops.some(o => o.dbl) && h`<div class="avis"><p>${retires ? `${retires} doublon${retires > 1 ? 's' : ''} supprimé${retires > 1 ? 's' : ''} de la lecture.` : 'Toutes les lignes en double sont conservées.'}</p><button data-a="trier">Revoir mes choix</button></div>`}
   ${r.ailleurs && h`<p class="avis mal">${r.ailleurs.n} de ces opérations existent déjà dans « ${r.ailleurs.c.name} ». Vérifiez le compte choisi en haut de la page avant d'importer.</p>`}
   ${r.format === 'PDF' && h`<p class="avis">Un PDF n'a pas de structure fixe : comparez ces deux totaux à ceux du relevé avant d'importer. Cliquez sur un montant pour inverser débit et crédit.</p>`}
   ${r.comptes > 1 && h`<p class="avis mal">Ce fichier contient ${r.comptes} comptes différents : téléchargez un fichier par compte.</p>`}
   ${r.acct && cptId(S.cptImp)?.ref && cptId(S.cptImp).ref !== r.acct && h`<p class="avis mal">Ce fichier vient d'un compte finissant par ${r.acct}, alors que ${cptId(S.cptImp).name} finit par ${cptId(S.cptImp).ref}. Vérifiez le compte choisi en haut de la page.</p>`}
-  <div class="defile"><table class="t"><thead><tr><th>Importer</th><th>Date</th><th>Libellé</th><th>Classement</th><th class="d">Montant</th></tr></thead><tbody>${r.ops.map((o, i) => h`<tr><td><input type="checkbox" data-c="garder" data-n="${i}" aria-label="Importer ${o.label}" ${o.garder ? new Html('checked') : ''} ${o.etat === 'deja' ? new Html('disabled') : ''}></td><td class="num">${C.dateFr(o.date)}</td><td class="lib">${o.label}${o.etat === 'deja' && h`<br><span class="petit doux">Déjà importée</span>`}${o.jumeau && h`<br><span class="petit ok">Virement avec ${nomCpt(o.jumeau)}</span>`}${o.etat === 'double' && h`<br><span class="petit alerte">Sans doute déjà là : ${o.jumelle.label}, ${C.dateFr(o.jumelle.date)}</span>`}${o.doute && h`<br><span class="petit alerte">Ressemble à ${o.doute.label}, ${C.dateFr(o.doute.date)}. Décochez si c'est la même.</span>`}${o.etat === 'main' && h`<br><span class="petit ok">Remplace votre saisie « ${o.manuel.label} »</span>`}</td><td>${o.etat !== 'deja' && h`<select data-c="cat-import" data-n="${i}" class="${o.cat ? '' : 'vide'}" aria-label="Classement">${options(o.cat, o.item)}</select>`}</td><td class="d">${r.format === 'PDF' && o.etat !== 'deja' ? h`<button class="lien num" data-a="inverser" data-n="${i}" title="Inverser débit et crédit">${signe(o.amount)}</button>` : signe(o.amount)}</td></tr>`)}</tbody></table></div>
+  <div class="defile"><table class="t"><thead><tr><th>Importer</th><th>Date</th><th>Libellé</th><th>Classement</th><th class="d">Montant</th></tr></thead><tbody>${r.ops.map((o, i) => o.choix !== 'retire' && h`<tr><td><input type="checkbox" data-c="garder" data-n="${i}" aria-label="Importer ${o.label}" ${o.garder ? new Html('checked') : ''}></td><td class="num">${C.dateFr(o.date)}</td><td class="lib">${o.label}${o.dbl && h`<br><span class="petit alerte">${MOTIFS[o.dbl.type]}${o.choix === 'garde' && ', conservée'}</span>`}${o.jumeau && h`<br><span class="petit ok">Virement avec ${nomCpt(o.jumeau)}</span>`}${o.etat === 'main' && h`<br><span class="petit ok">Remplace votre saisie « ${o.manuel.label} »</span>`}</td><td>${h`<select data-c="cat-import" data-n="${i}" class="${o.cat ? '' : 'vide'}" aria-label="Classement">${options(o.cat, o.item)}</select>`}</td><td class="d">${r.format === 'PDF' ? h`<button class="lien num" data-a="inverser" data-n="${i}" title="Inverser débit et crédit">${signe(o.amount)}</button>` : signe(o.amount)}</td></tr>`)}</tbody></table></div>
   <div class="pied"><button class="fort" data-a="importer" ${g.length ? '' : new Html('disabled')}>Importer ${g.length} opération${g.length > 1 ? 's' : ''}</button></div>`}</section>`;
 }
 function blocRapprochement() {
@@ -393,7 +408,10 @@ function blocRapprochement() {
   ${reste.length > 0 && h`<section class="bloc"><h2>Échéances absentes des relevés</h2><p class="doux">Prévues sur une période déjà importée, mais sans opération correspondante. Tant qu'elles restent ici, elles comptent comme prévues.</p><div class="defile"><table class="t"><thead><tr><th>Échéance</th><th>Date</th><th class="d">Prévu</th><th></th></tr></thead><tbody>${reste.map(o => h`<tr><td>${o.e.name}</td><td class="num">${C.dateFr(o.date)}</td><td class="d">${C.euros(o.amount)}</td><td class="actions"><button data-a="associer" data-cle="${o.cle}" data-date="${o.date}">Trouver l'opération</button> <button data-a="ecarter" data-cle="${o.cle}">Écarter ce mois</button></td></tr>`)}</tbody></table></div></section>`}`;
 }
 async function importer() {
-  const r = S.importe, g = r.ops.filter(o => o.garder);
+  if (aTrier().length) return demanderTri();
+  const r = S.importe, pris = new Set([...S.tx.map(t => t.id), ...r.ops.filter(o => o.garder && o.dbl?.type !== 'deja').map(o => o.id)]);
+  // Une ligne « déjà importée » que l'on conserve reçoit un nouvel identifiant, pour ne pas écraser l'existante
+  const g = r.ops.filter(o => o.garder).map(o => { if (o.dbl?.type !== 'deja') return o; const base = o.id.replace(/_\d+$/, ''); let n = 0; while (pris.has(`${base}_${n}`)) n++; pris.add(`${base}_${n}`); return { ...o, id: `${base}_${n}` }; });
   const neuves = g.map(o => ({ id: o.id, date: o.date, label: o.label, amount: o.amount, cat: o.cat, item: o.item, source: 'releve', link: o.manuel?.link || '', note: o.manuel?.note || '', compte: S.cptImp }));
   // Rapprochement automatique des correspondances sûres
   const autres = S.tx.filter(t => !g.some(o => o.manuel?.id === t.id));
@@ -627,6 +645,7 @@ const formulaires = {
     return sauver([{ col: 'reglages', id: 'alertes', data: { actif: !!d.actif, jours: +d.jours, seuil: Math.abs(seuil), plancher } }], 'Alertes enregistrées.');
   },
   document: d => enregistrerDocument(d),
+  tri(d, f) { for (const x of f.querySelectorAll('[data-c=tri]')) { const o = S.importe.ops.find(y => y.id === x.name); o.choix = x.checked ? 'garde' : 'retire'; o.garder = x.checked; } dlg.close(); dessiner(); },
   async doublons(d) {
     const l = paires.filter((_, i) => d[`d${i}`]); if (!l.length) return erreur('Cochez au moins une ligne.');
     const ops = [], avant = [];
@@ -685,8 +704,10 @@ const actions = {
   deplier: d => { S.ouvertes.has(d.id) ? S.ouvertes.delete(d.id) : S.ouvertes.add(d.id); $('#detail').innerHTML = tableMois(); },
   'mois-par-mois': () => { S.moisParMois = !S.moisParMois; dessiner(); },
   classer: () => { S.filtre = { q: '', cat: '', mois: '' }; S.vue = 'operations'; dessiner(); scrollTo(0, 0); },
-  'annuler-import': () => { S.importe = null; dessiner(); },
-  inverser: d => { const r = S.importe, n = +d.n; const o = r.ops[n]; preparer({ ...r, ops: r.ops.map((x, i) => ({ date: x.date, label: x.label, amount: i === n ? -o.amount : x.amount })) }, r.nom); dessiner(); },
+  'annuler-import': () => { S.importe = null; if (dlg.open) dlg.close(); dessiner(); },
+  trier: () => demanderTri(!aTrier().length),
+  'tri-tout': d => { dlg.querySelectorAll('[data-c=tri]').forEach(x => { x.checked = !!d.v; }); changements.tri(); },
+  inverser: d => { const r = S.importe, n = +d.n; const o = r.ops[n]; preparer({ ...r, ops: r.ops.map((x, i) => ({ date: x.date, label: x.label, choix: i === n ? undefined : x.choix, amount: i === n ? -o.amount : x.amount })) }, r.nom); dessiner(); demanderTri(); },
   importer: (d, b) => { b.disabled = true; b.textContent = 'Import en cours…'; importer().finally(() => { if (S.importe) dessiner(); }); },
   lier: d => { const p = S.prop[+d.n]; return sauver([lierOp(p.t, p.o)], 'Rapprochement confirmé.'); },
   'tout-lier': () => sauver(S.prop.map(p => lierOp(p.t, p.o)), `${S.prop.length} rapprochements confirmés.`),
@@ -711,8 +732,9 @@ document.addEventListener('input', e => { if (e.target.dataset.i === 'qdoc') { S
 
 async function ouvrirFichier(file) {
   if (!file) return;
+  $('#toast').classList.remove('vu');
   try { const r = await I.lireFichier(file), c = r.acct && S.cpts.find(x => x.ref === r.acct); if (c) S.cptImp = c.id; preparer(r, file.name); } catch (e) { console.error(e); return dire(e.message?.startsWith('Ce fichier') ? e.message : e.name === 'PasswordException' ? 'Ce PDF est protégé par un mot de passe.' : 'Fichier illisible. Essayez un autre format proposé par votre banque.'); }
-  dessiner();
+  dessiner(); demanderTri();
 }
 const changements = {
   prevu: el => { S.avecPrevu = el.checked; dessiner(); },
@@ -727,15 +749,16 @@ const changements = {
   },
   cpt: el => { S.cpt = el.value; dessiner(); },
   fcpt: el => { S.cpt = el.value; $('#liste').innerHTML = listeOperations(); },
-  'cpt-imp': el => { S.cptImp = el.value; if (S.importe) preparer({ ...S.importe, ops: S.importe.ops.map(({ date, label, amount }) => ({ date, label, amount })) }, S.importe.nom); dessiner(); },
+  'cpt-imp': el => { S.cptImp = el.value; if (S.importe) preparer({ ...S.importe, ops: S.importe.ops.map(({ date, label, amount, fit }) => ({ date, label, amount, fit })) }, S.importe.nom); dessiner(); demanderTri(); },
   fdoc: el => { S.fdoc.cat = el.value; $('#biblio').innerHTML = listeDocuments(); },
   'ajout-doc': el => ajouterFichiers([...el.files], el.dataset.op || ''),
   'ajout-page': el => { garderSaisie(); return ajouterFichiers([...el.files]); },
+  tri: () => { const l = [...dlg.querySelectorAll('[data-c=tri]')]; $('#ok-tri', dlg).textContent = libTri(l.length, l.filter(x => x.checked).length); },
   fichier: el => ouvrirFichier(el.files[0]),
   colonne: el => {
     const r = S.importe, k = el.dataset.k, v = +el.value, c = { ...r.colonnes, [k]: v };
     if (v >= 0 && k === 'montant') c.debit = c.credit = -1; if (v >= 0 && (k === 'debit' || k === 'credit')) c.montant = -1;
-    preparer({ ...r, colonnes: c, ...I.appliquerColonnes(r.lignes, c) }, r.nom); dessiner();
+    preparer({ ...r, colonnes: c, ...I.appliquerColonnes(r.lignes, c) }, r.nom); dessiner(); demanderTri();
   },
   garder: el => { S.importe.ops[+el.dataset.n].garder = el.checked; dessiner(); },
   'cat-import': el => {
