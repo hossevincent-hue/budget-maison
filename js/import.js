@@ -73,7 +73,8 @@ export function lireOfx(texte) {
   const lb = texte.split(/<LEDGERBAL>/i)[1];
   const solde = lb ? { montant: lireMontant(champ(lb, 'BALAMT')), date: lireDate(champ(lb, 'DTASOF')) } : null;
   const comptes = new Set([...texte.matchAll(/<ACCTID>([^<\r\n]*)/gi)].map(r => r[1].trim())).size;
-  return { ops, solde: solde && solde.date && solde.montant !== null && comptes <= 1 ? solde : null, comptes };
+  const acct = comptes === 1 ? champ(texte, 'ACCTID').replace(/\s/g, '').slice(-4) : '';
+  return { ops, acct, solde: solde && solde.date && solde.montant !== null && comptes <= 1 ? solde : null, comptes };
 }
 
 // ---- QIF ----
@@ -91,10 +92,13 @@ export function lireQif(texte) {
 }
 
 // ---- PDF ----
-export async function lirePdf(buf) {
+export async function chargerPdf(data) {
   const pdf = await import('../vendor/pdf.js');
   pdf.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdf.worker.js', import.meta.url).href;
-  const docu = await pdf.getDocument({ data: buf, isEvalSupported: false }).promise;
+  return pdf.getDocument({ data, isEvalSupported: false }).promise;
+}
+export async function lirePdf(buf) {
+  const docu = await chargerPdf(buf);
   const pages = [];
   for (let i = 1; i <= docu.numPages; i++) {
     const tc = await (await docu.getPage(i)).getTextContent();
@@ -171,7 +175,7 @@ export async function lireFichier(file) {
 }
 
 // Identifiant stable : la même opération, réimportée, retombe sur le même document.
-export function identifier(ops) {
-  const n = {};
-  return ops.map(o => { const k = `${o.date}_${o.amount}`; n[k] = (n[k] ?? -1) + 1; return { ...o, id: `r_${k}_${n[k]}` }; });
+export function identifier(ops, compte = 'principal') {
+  const n = {}, pre = compte === 'principal' ? 'r' : `r_${compte}`;
+  return ops.map(o => { const k = `${o.date}_${o.amount}`; n[k] = (n[k] ?? -1) + 1; return { ...o, id: `${pre}_${k}_${n[k]}` }; });
 }

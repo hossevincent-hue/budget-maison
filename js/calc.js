@@ -4,6 +4,9 @@ export const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'jui
 export const MOIS_COURT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 export const REVENU = '_revenu';
 export const INTERNE = '_interne';
+export const PRINCIPAL = 'principal';
+export const cptDe = x => x.compte || PRINCIPAL;
+const memeCpt = (x, compte) => cptDe(x) === (compte?.id || PRINCIPAL);
 
 const p2 = n => String(n).padStart(2, '0');
 export const iso = (y, m, d) => `${y}-${p2(m + 1)}-${p2(d)}`; // m : 0 à 11
@@ -117,12 +120,13 @@ export function occurrencesLibres(echeances, transactions, de, a) {
 // ---- Trésorerie ----
 export function dateConnue(compte, transactions, jour = aujourdhui()) {
   let d = compte?.date || '';
-  for (const t of transactions) if (t.source === 'releve' && t.date > d) d = t.date;
+  for (const t of transactions) if (t.source === 'releve' && t.date > d && memeCpt(t, compte)) d = t.date;
   return d > jour ? jour : d;
 }
 export function soldeAu(compte, transactions, date) {
   let s = compte.solde;
   for (const t of transactions) {
+    if (!memeCpt(t, compte)) continue;
     if (t.date > compte.date && t.date <= date) s += t.amount;
     else if (t.date <= compte.date && t.date > date) s -= t.amount;
   }
@@ -131,15 +135,38 @@ export function soldeAu(compte, transactions, date) {
 export function soldePrevu(compte, transactions, echeances, date) {
   const ref = dateConnue(compte, transactions);
   let s = soldeAu(compte, transactions, date);
-  if (date > ref) for (const o of occurrencesLibres(echeances, transactions, ref, date)) if (o.date > ref) s += o.amount;
+  if (date > ref) for (const o of occurrencesLibres(echeances, transactions, ref, date)) if (o.date > ref) {
+    if (memeCpt(o.e, compte)) s += o.amount;
+    if (o.e.vers && o.e.vers === (compte.id || PRINCIPAL)) s -= o.amount; // virement reçu d'un autre compte
+  }
   return s;
+}
+// Moyenne mensuelle des dépenses sans échéance (courses, essence...) sur les 3 derniers mois complets
+export function courantes(transactions, suivies = new Set(), jour = aujourdhui()) {
+  const prem = transactions.reduce((m, t) => t.source === 'releve' && t.date < m ? t.date : m, '9999').slice(0, 7);
+  let total = 0, n = 0;
+  for (let k = 1; k <= 3; k++) {
+    const d = new Date(Date.UTC(+jour.slice(0, 4), +jour.slice(5, 7) - 1 - k, 1)).toISOString().slice(0, 7); if (d < prem) break; n++;
+    for (const t of transactions) if (t.date.startsWith(d) && t.amount < 0 && !t.link && t.cat !== INTERNE && !suivies.has(t.id)) total -= t.amount;
+  }
+  return n ? Math.round(total / n) : 0;
+}
+// Premier jour où le compte passerait sous le plancher, dépenses courantes comprises ; null sinon
+export function passageSous(compte, transactions, echeances, plancher, jours, parMois, jour = aujourdhui()) {
+  const ref = dateConnue(compte, transactions);
+  for (let k = 0; k <= jours; k++) {
+    const d = new Date(Date.parse(jour) + k * 864e5).toISOString().slice(0, 10);
+    const s = Math.round(soldePrevu(compte, transactions, echeances, d) - Math.max(0, ecartJours(d, ref)) * parMois / 30);
+    if (s < plancher) return { date: d, solde: s };
+  }
+  return null;
 }
 
 // ---- Cumuls d'une année : [12] × { reel, prevu, revReel, revPrevu } ----
 // reel[famille][poste] en centimes, dépense comptée positivement.
 export function cumuls(annee, transactions, echeances) {
   const mois = Array.from({ length: 12 }, () => ({ reel: {}, prevu: {}, revReel: 0, revPrevu: 0 }));
-  const poser = (o, cat, item, v) => { const f = (o[cat || ''] ??= {}); f[item || ''] = (f[item || ''] || 0) + v; };
+  const poser = (o, cat, item, v) => { const f = o[cat || ''] || (o[cat || ''] = {}); f[item || ''] = (f[item || ''] || 0) + v; };
   const pre = `${annee}-`;
   for (const t of transactions) {
     if (!t.date.startsWith(pre) || t.cat === INTERNE) continue;
@@ -157,7 +184,7 @@ export const somme = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
 
 // ---- Rapprochement ----
 export function noter(t, o) {
-  if (Math.sign(t.amount) !== Math.sign(o.amount)) return 0;
+  if (Math.sign(t.amount) !== Math.sign(o.amount) || cptDe(t) !== cptDe(o.e)) return 0;
   const j = Math.abs(ecartJours(t.date, o.date));
   const ecart = Math.abs(t.amount - o.amount) / Math.max(1, Math.abs(o.amount));
   const l = sansAccent(t.label);

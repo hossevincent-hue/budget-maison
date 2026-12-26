@@ -37,7 +37,7 @@ export const motDePasseOublie = mail => F.sendPasswordResetEmail(auth, mail);
 export const envoyerVerification = () => F.sendEmailVerification(auth.currentUser);
 export async function actualiserUtilisateur() { await auth.currentUser.reload(); await auth.currentUser.getIdToken(true); return auth.currentUser; }
 
-export const COLLECTIONS = ['transactions', 'echeances', 'familles', 'reglages'];
+export const COLLECTIONS = ['transactions', 'echeances', 'familles', 'reglages', 'comptes', 'documents'];
 export function ecouter(surDonnees, surErreur) {
   const stops = COLLECTIONS.map(n => F.onSnapshot(F.collection(db, n), s => surDonnees(n, s.docs.map(d => ({ ...d.data(), id: d.id })), s.metadata.fromCache), surErreur));
   return () => stops.forEach(f => f());
@@ -53,4 +53,18 @@ export async function ecrire(ops) {
     await b.commit();
   }
 }
+// Fichiers joints : découpés en morceaux de moins de 1 Mo, protégés par les mêmes règles que le reste.
+const MORCEAU = 900000;
+export async function envoyerFichier(docId, page, octets) {
+  let n = 0;
+  for (let i = 0; i < octets.length; i += MORCEAU, n++) await F.setDoc(F.doc(db, 'fichiers', `${docId}_${page}_${n}`), { d: F.Bytes.fromUint8Array(octets.slice(i, i + MORCEAU)) });
+  return n;
+}
+export async function recevoirFichier(docId, page, parts) {
+  const l = await Promise.all(Array.from({ length: parts }, (_, n) => F.getDoc(F.doc(db, 'fichiers', `${docId}_${page}_${n}`))));
+  if (l.some(d => !d.exists())) throw new Error('fichier incomplet');
+  const t = l.map(d => d.data().d.toUint8Array()), out = new Uint8Array(t.reduce((a, x) => a + x.length, 0));
+  let p = 0; for (const x of t) { out.set(x, p); p += x.length; } return out;
+}
+export const morceaux = d => d.pages.flatMap((p, i) => Array.from({ length: p.parts }, (_, n) => ({ col: 'fichiers', id: `${d.id}_${i}_${n}`, data: null })));
 export const nouvelId = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), b => b.toString(36).padStart(2, '0')).join('');
