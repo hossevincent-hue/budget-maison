@@ -26,7 +26,7 @@ const RYTHMES = { 1: 'Tous les mois', 2: 'Tous les 2 mois', 3: 'Tous les 3 mois'
 const J = C.aujourdhui();
 const S = {
   user: null, vue: 'tableau', annee: +J.slice(0, 4), mois: +J.slice(5, 7) - 1, avecPrevu: true, ouvertes: new Set(), moisParMois: false,
-  tx: [], ech: [], fam: [], cpts: [], docs: [], reg: {}, cpt: '', cptImp: C.PRINCIPAL, charge: {}, erreur: '', importe: null, prop: [], filtre: { q: '', cat: '*', mois: '' }, fdoc: { q: '', cat: '' },
+  tx: [], ech: [], fam: [], cpts: [], docs: [], reg: {}, cpt: '', cptImp: C.PRINCIPAL, charge: {}, erreur: '', importe: null, prop: [], filtre: { q: '', cat: '*', mois: '' }, fdoc: { q: '', cat: '', tag: '' },
 };
 let stopEcoute = null, amorce = false, amorceC = false;
 
@@ -483,21 +483,30 @@ function blocAlertes() {
 // ---- Bibliothèque de documents ----
 const CATDOC = { facture: 'Factures', garantie: 'Garanties', contrat: 'Contrats', impots: 'Impôts', autre: 'Autres' };
 let brouillon = null, pagesVues = [];
+const tagsDe = d => d.tags || [];
+const lireTags = txt => { const vus = new Set(); return String(txt || '').split(/[,;\n]/).map(t => t.replace(/^[\s#]+/, '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(t => { const k = C.sansAccent(t); return t && !vus.has(k) && vus.add(k); }).slice(0, 15); };
+const tousTags = () => { const n = new Map(); S.docs.forEach(d => tagsDe(d).forEach(t => n.set(t, (n.get(t) || 0) + 1))); return [...n].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr')).map(x => x[0]); };
+// Nom de fichier utile, sauf ceux que donnent les appareils photo
+const nomFichier = f => { const n = f.name.replace(/\.[^.]+$/, '').replace(/[_\s]+/g, ' ').trim(); return /^(img|image|photo|dsc|pxl|scan|screenshot|capture|document)?[\s\d().-]*$/i.test(n) ? '' : n.slice(0, 80); };
+const texteDoc = d => { const t = d.op && S.tx.find(x => x.id === d.op); return C.sansAccent([d.name, d.note, ...tagsDe(d), CATDOC[d.cat], C.dateFr(d.date), t ? t.label : ''].join(' ')); };
 const boutonsAjout = (op = '', page = false) => h`<label class="bouton" tabindex="0">Prendre une photo<input type="file" accept="image/*" capture="environment" hidden data-c="${page ? 'ajout-page' : 'ajout-doc'}" data-op="${op}"></label><label class="bouton" tabindex="0">Choisir un fichier<input type="file" accept="image/*,application/pdf" multiple hidden data-c="${page ? 'ajout-page' : 'ajout-doc'}" data-op="${op}"></label>`;
 function vueDocuments() {
   return h`<div class="tete"><h1>Documents</h1><div class="outils">${boutonsAjout()}</div></div>
-  ${S.docs.length > 0 && h`<div class="grille"><label class="champ">Rechercher<input type="search" data-i="qdoc" value="${S.fdoc.q}" placeholder="Nom ou note"></label><label class="champ">Type<select data-c="fdoc"><option value="">Tous</option>${Object.entries(CATDOC).map(([k, v]) => h`<option value="${k}" ${k === S.fdoc.cat ? new Html('selected') : ''}>${v}</option>`)}</select></label></div>`}
-  <section id="biblio">${listeDocuments()}</section>`;
+  ${S.docs.length > 0 && h`<div class="grille"><label class="champ">Rechercher<input type="search" data-i="qdoc" value="${S.fdoc.q}" placeholder="Nom, tag, note, magasin, date"></label><label class="champ">Type<select data-c="fdoc"><option value="">Tous</option>${Object.entries(CATDOC).map(([k, v]) => h`<option value="${k}" ${k === S.fdoc.cat ? new Html('selected') : ''}>${v}</option>`)}</select></label></div>`}
+  <section id="biblio" class="bibliotheque">${listeDocuments()}</section>`;
 }
 function listeDocuments() {
   if (!S.docs.length) return h`<div class="bloc"><p>Photographiez une facture, un ticket ou une garantie, ou ajoutez un PDF. Vous pourrez le relier à une opération et être prévenu avant la fin d'une garantie.</p></div>`;
-  const q = C.sansAccent(S.fdoc.q), l = S.docs.filter(d => (!S.fdoc.cat || d.cat === S.fdoc.cat) && C.sansAccent(`${d.name} ${d.note}`).includes(q));
-  if (!l.length) return h`<div class="bloc"><p>Aucun document ne correspond.</p></div>`;
-  return h`<div class="biblio">${l.map(d => h`<button data-a="voir-doc" data-id="${d.id}"><span class="vig">${d.vignette ? h`<img src="${d.vignette}" alt="">` : 'PDF'}</span><b>${d.name}</b><span class="petit doux">${C.dateFr(d.date)}${d.pages.length > 1 && `, ${d.pages.length} pages`}</span>${d.garantie && h`<span class="petit ${d.garantie < J ? 'alerte' : 'ok'}">${d.garantie < J ? 'Garantie finie le' : 'Garanti jusqu\'au'} ${C.dateFr(d.garantie)}</span>`}</button>`)}</div>`;
+  const tags = tousTags(); if (!tags.includes(S.fdoc.tag)) S.fdoc.tag = '';
+  const mots = C.sansAccent(S.fdoc.q).split(/\s+/).filter(Boolean).map(m => m.replace(/^#/, ''));
+  const l = S.docs.filter(d => (!S.fdoc.cat || d.cat === S.fdoc.cat) && (!S.fdoc.tag || tagsDe(d).includes(S.fdoc.tag)) && mots.every(m => texteDoc(d).includes(m)));
+  const barre = tags.length > 0 && h`<div class="tags" role="group" aria-label="Filtrer par tag">${tags.slice(0, 40).map(t => h`<button data-a="filtre-tag" data-t="${t}" aria-pressed="${t === S.fdoc.tag}">${t}</button>`)}</div>`;
+  if (!l.length) return h`${barre}<div class="bloc"><p>Aucun document ne correspond.</p></div>`;
+  return h`${barre}<div class="biblio">${l.map(d => h`<button data-a="voir-doc" data-id="${d.id}"><span class="vig">${d.vignette ? h`<img src="${d.vignette}" alt="">` : 'PDF'}</span><b>${d.name}</b><span class="petit doux">${C.dateFr(d.date)}${d.pages.length > 1 && `, ${d.pages.length} pages`}</span>${tagsDe(d).length > 0 && h`<span class="petit accent">${tagsDe(d).join(', ')}</span>`}${d.garantie && h`<span class="petit ${d.garantie < J ? 'alerte' : 'ok'}">${d.garantie < J ? 'Garantie finie le' : 'Garanti jusqu\'au'} ${C.dateFr(d.garantie)}</span>`}</button>`)}</div>`;
 }
 async function ajouterFichiers(files, op) {
   if (!files.length) return;
-  if (op !== undefined) { const t = S.tx.find(x => x.id === op); brouillon = { id: B.nouvelId(), nouveau: true, name: t ? t.label.slice(0, 80) : '', cat: 'facture', date: t?.date || J, garantie: '', op, note: '', pages: [], vignette: '', neuves: [] }; }
+  if (op !== undefined) { const t = S.tx.find(x => x.id === op); brouillon = { id: B.nouvelId(), nouveau: true, name: t ? t.label.slice(0, 80) : nomFichier(files[0]), tags: [], cat: 'facture', date: t?.date || J, garantie: '', op, note: '', pages: [], vignette: '', neuves: [] }; }
   dire('Préparation du document…');
   for (const f of files) {
     if (brouillon.pages.length + brouillon.neuves.length >= 20) { dire('20 pages au maximum par document.'); break; }
@@ -512,6 +521,8 @@ function formDocument() {
   <div class="large pages">${b.pages.length > 0 && h`<span class="petit doux">${b.pages.length} page${b.pages.length > 1 ? 's' : ''} déjà enregistrée${b.pages.length > 1 ? 's' : ''}</span>`}${b.neuves.map((p, i) => h`<figure>${p.vignette ? h`<img src="${p.vignette}" alt="Page ${i + 1}">` : 'PDF'}<button type="button" class="lien petit" data-a="retirer-page" data-n="${i}">Retirer</button></figure>`)}</div>
   <div class="large outils">${boutonsAjout('', true)}</div>
   <label class="champ large">Nom<input name="name" maxlength="80" required value="${b.name}" placeholder="Lave-linge, facture Darty"></label>
+  <label class="champ large">Tags<input name="tags" maxlength="300" value="${Array.isArray(b.tags) ? b.tags.join(', ') : b.tags}" placeholder="cuisine, électroménager, Darty"><small>Séparez-les par des virgules.</small></label>
+  ${tousTags().length > 0 && h`<div class="large tags" role="group" aria-label="Tags déjà utilisés">${tousTags().slice(0, 15).map(t => h`<button type="button" data-a="ajouter-tag" data-t="${t}">${t}</button>`)}</div>`}
   <label class="champ">Type<select name="cat">${Object.entries(CATDOC).map(([k, v]) => h`<option value="${k}" ${k === b.cat ? new Html('selected') : ''}>${v}</option>`)}</select></label>
   <label class="champ">Date<input type="date" name="date" required value="${b.date}"></label>
   <label class="champ">Fin de garantie<input type="date" name="garantie" value="${b.garantie}"><small>Facultatif. Un mail vous prévient 30 jours avant.</small></label>
@@ -523,12 +534,12 @@ async function enregistrerDocument(d) {
   bt.disabled = true; bt.textContent = 'Envoi en cours…'; const pages = [...b.pages];
   try { for (const p of b.neuves) pages.push({ mime: p.mime, taille: p.octets.length, parts: await B.envoyerFichier(b.id, pages.length, p.octets) }); }
   catch (e) { console.error(e); bt.disabled = false; bt.textContent = 'Enregistrer'; return erreur('Envoi impossible. Vérifiez la connexion internet, puis réessayez.'); }
-  const data = { name: d.name.trim(), cat: d.cat, date: d.date, garantie: d.garantie, op: d.op, note: d.note.trim(), pages, vignette: b.vignette || b.neuves[0]?.vignette || '' };
+  const data = { name: d.name.trim(), cat: d.cat, date: d.date, garantie: d.garantie, op: d.op, note: d.note.trim(), tags: lireTags(d.tags), pages, vignette: b.vignette || b.neuves[0]?.vignette || '' };
   if (await sauver([{ col: 'documents', id: b.id, data }], 'Document enregistré.')) dlg.close(); else { bt.disabled = false; bt.textContent = 'Enregistrer'; }
 }
 async function voirDocument(id) {
   const d = S.docs.find(x => x.id === id); if (!d) return; const t = S.tx.find(x => x.id === d.op);
-  ouvrir(h`<div style="display:grid;gap:1rem"><h2>${d.name}</h2><p class="doux">${CATDOC[d.cat]}, ${C.dateFr(d.date)}${d.garantie && `. Garantie jusqu'au ${C.dateFr(d.garantie)}`}${t && `. Lié à ${t.label}, ${C.euros(t.amount)}`}</p>${d.note && h`<p>${d.note}</p>`}<div id="pages-doc" class="visionneuse"><p>Ouverture…</p></div><div class="pied"><button class="danger gauche" data-a="suppr-doc" data-id="${id}">Supprimer</button><button data-a="editer-doc" data-id="${id}">Modifier</button><button class="fort" data-a="fermer">Fermer</button></div></div>`);
+  ouvrir(h`<div style="display:grid;gap:1rem"><h2>${d.name}</h2><p class="doux">${CATDOC[d.cat]}, ${C.dateFr(d.date)}${d.garantie && `. Garantie jusqu'au ${C.dateFr(d.garantie)}`}${t && `. Lié à ${t.label}, ${C.euros(t.amount)}`}</p>${tagsDe(d).length > 0 && h`<div class="tags">${tagsDe(d).map(x => h`<button data-a="chercher-tag" data-t="${x}">${x}</button>`)}</div>`}${d.note && h`<p>${d.note}</p>`}<div id="pages-doc" class="visionneuse"><p>Ouverture…</p></div><div class="pied"><button class="danger gauche" data-a="suppr-doc" data-id="${id}">Supprimer</button><button data-a="editer-doc" data-id="${id}">Renommer ou ajouter des tags</button><button class="fort" data-a="fermer">Fermer</button></div></div>`);
   const z = $('#pages-doc');
   try {
     const l = await Promise.all(d.pages.map(async (p, i) => ({ mime: p.mime, octets: await B.recevoirFichier(id, i, p.parts), nom: `${d.name}${d.pages.length > 1 ? ` ${i + 1}` : ''}` })));
@@ -624,6 +635,9 @@ const actions = {
   },
   'voir-doc': d => voirDocument(d.id),
   'editer-doc': d => { const x = S.docs.find(y => y.id === d.id); brouillon = { ...x, neuves: [] }; formDocument(); },
+  'filtre-tag': d => { S.fdoc.tag = S.fdoc.tag === d.t ? '' : d.t; $('#biblio').innerHTML = listeDocuments(); },
+  'chercher-tag': d => { dlg.close(); S.fdoc = { q: '', cat: '', tag: d.t }; S.vue = 'documents'; dessiner(); scrollTo(0, 0); },
+  'ajouter-tag': d => { const i = $('[name=tags]', dlg); i.value = lireTags(`${i.value}, ${d.t}`).join(', '); },
   'suppr-doc': d => confirmerSuppressionDoc(d.id),
   'suppr-doc-oui': async d => { const x = S.docs.find(y => y.id === d.id); dlg.close(); await sauver([{ col: 'documents', id: x.id, data: null }, ...B.morceaux(x)], 'Document supprimé.'); },
   'telecharger-doc': d => { const p = pagesVues[+d.n]; D.telechargerOctets(p.octets, p.mime, p.nom); },
