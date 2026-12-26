@@ -1,0 +1,195 @@
+// Calculs purs : dates, montants (en centimes), échéances, cumuls, rapprochement.
+
+export const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+export const MOIS_COURT = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+export const REVENU = '_revenu';
+export const INTERNE = '_interne';
+
+const p2 = n => String(n).padStart(2, '0');
+export const iso = (y, m, d) => `${y}-${p2(m + 1)}-${p2(d)}`; // m : 0 à 11
+export const moisDe = (y, m) => `${y}-${p2(m + 1)}`;
+export const finMois = (y, m) => new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+export const aujourdhui = () => { const d = new Date(); return iso(d.getFullYear(), d.getMonth(), d.getDate()); };
+export const ecartJours = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+
+const fmt2 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR' });
+const fmt0 = new Intl.NumberFormat('fr-FR', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
+export const euros = c => fmt2.format((c || 0) / 100);
+export const eurosRond = c => fmt0.format(Math.round((c || 0) / 100) || 0);
+export const dateFr = (s, annee = true) => { const [y, m, d] = s.split('-'); return annee ? `${d}/${m}/${y}` : `${d}/${m}`; };
+export const dateLongue = s => { const [y, m, d] = s.split('-').map(Number); return `${d === 1 ? '1er' : d} ${MOIS[m - 1]} ${y}`; };
+
+// « 1 234,56 », « 1.234,56 », « 1,234.56 », « -12.5 », « 12,00 € » → centimes ; null si illisible
+export function lireMontant(txt) {
+  let s = String(txt ?? '').replace(/[\s\u00a0\u202f€]|EUR/gi, '').replace(/[−–]/g, '-');
+  if (!s) return null;
+  let neg = false;
+  if (/^\(.*\)$/.test(s)) { neg = true; s = s.slice(1, -1); }
+  if (/-$/.test(s)) { neg = true; s = s.slice(0, -1); }
+  if (/^[+-]/.test(s)) { if (s[0] === '-') neg = !neg; s = s.slice(1); }
+  const dec = Math.max(s.lastIndexOf(','), s.lastIndexOf('.'));
+  if (dec >= 0) {
+    const sep = s[dec], autre = sep === ',' ? '.' : ',';
+    const plusieurs = s.split(sep).length > 2;
+    const milliers = plusieurs || (s.length - dec - 1 === 3 && sep === '.' && !s.includes(autre) && dec > 0 && !/^0/.test(s));
+    s = milliers ? s.split(sep).join('').replace(autre, '.') : s.split(autre).join('').replace(sep, '.');
+  }
+  if (!/^\d+(\.\d*)?$|^\.\d+$/.test(s)) return null;
+  const c = Math.round(parseFloat(s) * 100);
+  return neg ? -c : c;
+}
+
+export function lireDate(txt) {
+  const s = String(txt ?? '').trim();
+  let y, m, d, r;
+  if ((r = s.match(/^(\d{4})[-/.]?(\d{2})[-/.]?(\d{2})/))) [, y, m, d] = r.map(Number);
+  else if ((r = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{4}|\d{2})\b/))) { [, d, m, y] = r.map(Number); if (y < 100) y += 2000; }
+  else return null;
+  return m >= 1 && m <= 12 && d >= 1 && d <= finMois(y, m - 1) && y > 1990 && y < 2100 ? iso(y, m - 1, d) : null;
+}
+
+const VIDES = new Set('CARTE CB PAIEMENT PRLV PRELEVEMENT SEPA VIR VIREMENT ACHAT FACTURE FACT DU DE LA LE PAR INST RECU EUR WEB EN FAVEUR EMIS PSC RECURRENT EUROPEEN'.split(' '));
+export const sansAccent = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+export function cleLibelle(label) {
+  const mots = sansAccent(label).split(/[^A-Z0-9]+/).filter(w => w.length > 1 && !/\d/.test(w) && !VIDES.has(w));
+  return mots.slice(0, 2).join(' ');
+}
+
+const INDICES = [
+  ['alimentation', 'Courses', /CARREFOUR|LECLERC|AUCHAN|INTERMARCHE|LIDL|ALDI|MONOPRIX|FRANPRIX|CASINO|PICARD|BIOCOOP|SUPER U|HYPER U|BOULANG|GRAND FRAIS/],
+  ['transports', 'Carburant', /TOTALENERGIES|STATION|ESSO|SHELL|CARBURANT|AVIA\b/],
+  ['transports', 'Trains et transports', /SNCF|RATP|NAVIGO|UBER(?! ?EATS)|BLABLACAR|TISSEO/],
+  ['transports', 'Péages et parking', /PEAGE|VINCI AUTOROUTE|APRR|SANEF|ASF\b|PARKING|INDIGO|ULYS/],
+  ['abonnements', 'Téléphone et internet', /ORANGE|\bSFR\b|BOUYGUES TEL|FREE MOBILE|FREE TELECOM|FREE HAUTDEBIT|SOSH/],
+  ['abonnements', 'Vidéo et musique', /NETFLIX|SPOTIFY|DEEZER|DISNEY|CANAL|PRIME VIDEO|YOUTUBE/],
+  ['logement', 'Énergie et eau', /\bEDF\b|ENGIE|VEOLIA|SUEZ|SAUR\b|EKWATEUR|OCTOPUS ENERGY/],
+  ['logement', 'Loyer ou prêt', /LOYER|ECHEANCE PRET|PRET IMMO|FONCIA|NEXITY/],
+  ['logement', 'Assurance', /MAIF|MACIF|MATMUT|GROUPAMA|\bAXA\b|\bGMF\b|MAAF|ALLIANZ/],
+  ['sante', 'Pharmacie et soins', /PHARMACIE|DOCTEUR|\bDR\b|DENTISTE|LABORATOIRE|OPTIC|MUTUELLE/],
+  ['impots', 'Impôts', /DGFIP|IMPOT|TRESOR PUBLIC|FINANCES PUBLIQUES/],
+  ['loisirs', 'Restaurants', /RESTAURANT|MCDO|BURGER|UBER ?EATS|DELIVEROO|BRASSERIE|PIZZ/],
+  ['achats', 'Achats', /AMAZON|FNAC|DARTY|DECATHLON|IKEA|ZALANDO|CDISCOUNT|LEROY MERLIN|CASTORAMA|ACTION\b/],
+];
+
+// Reprend le classement de la dernière opération semblable, sinon les enseignes connues.
+export function devinerClassement(label, montant, transactions, familles) {
+  const cle = cleLibelle(label);
+  if (cle) {
+    let best = null;
+    for (const t of transactions) if (t.cat && Math.sign(t.amount) === Math.sign(montant) && (!best || t.date > best.date) && cleLibelle(t.label) === cle) best = t;
+    if (best) return { cat: best.cat, item: best.item || '' };
+  }
+  if (montant > 0) return { cat: REVENU, item: '' };
+  const l = sansAccent(label);
+  for (const [cat, item, re] of INDICES) {
+    const f = familles.find(f => f.id === cat);
+    if (f && re.test(l)) return { cat, item: f.postes.includes(item) ? item : '' };
+  }
+  return { cat: '', item: '' };
+}
+
+// ---- Échéances (abonnements et prévisions) ----
+export function montantEcheance(e, date) {
+  let a = e.amount;
+  for (const c of [...(e.changes || [])].sort((x, y) => x.from < y.from ? -1 : 1)) if (c.from <= date) a = c.amount;
+  return a * e.sens;
+}
+
+// Toutes les occurrences entre deux dates incluses. cle = « id|AAAA-MM »
+export function occurrences(e, de, a) {
+  const [y0, m0, d0] = e.start.split('-').map(Number);
+  const out = [];
+  for (let k = 0; k < 1200; k++) {
+    const n = m0 - 1 + k * (e.every || 0), y = y0 + Math.floor(n / 12), m = n % 12;
+    const date = iso(y, m, Math.min(d0, finMois(y, m)));
+    if (date > a || (e.end && date > e.end)) break;
+    if (date >= de && !(e.skips || []).includes(date.slice(0, 7))) out.push({ e, date, cle: `${e.id}|${date.slice(0, 7)}`, amount: montantEcheance(e, date) });
+    if (!e.every) break;
+  }
+  return out;
+}
+
+export function occurrencesLibres(echeances, transactions, de, a) {
+  const pris = new Set(transactions.map(t => t.link).filter(Boolean));
+  return echeances.flatMap(e => occurrences(e, de, a)).filter(o => !pris.has(o.cle)).sort((x, y) => x.date < y.date ? -1 : 1);
+}
+
+// ---- Trésorerie ----
+export function dateConnue(compte, transactions, jour = aujourdhui()) {
+  let d = compte?.date || '';
+  for (const t of transactions) if (t.source === 'releve' && t.date > d) d = t.date;
+  return d > jour ? jour : d;
+}
+export function soldeAu(compte, transactions, date) {
+  let s = compte.solde;
+  for (const t of transactions) {
+    if (t.date > compte.date && t.date <= date) s += t.amount;
+    else if (t.date <= compte.date && t.date > date) s -= t.amount;
+  }
+  return s;
+}
+export function soldePrevu(compte, transactions, echeances, date) {
+  const ref = dateConnue(compte, transactions);
+  let s = soldeAu(compte, transactions, date);
+  if (date > ref) for (const o of occurrencesLibres(echeances, transactions, ref, date)) if (o.date > ref) s += o.amount;
+  return s;
+}
+
+// ---- Cumuls d'une année : [12] × { reel, prevu, revReel, revPrevu } ----
+// reel[famille][poste] en centimes, dépense comptée positivement.
+export function cumuls(annee, transactions, echeances) {
+  const mois = Array.from({ length: 12 }, () => ({ reel: {}, prevu: {}, revReel: 0, revPrevu: 0 }));
+  const poser = (o, cat, item, v) => { const f = (o[cat || ''] ??= {}); f[item || ''] = (f[item || ''] || 0) + v; };
+  const pre = `${annee}-`;
+  for (const t of transactions) {
+    if (!t.date.startsWith(pre) || t.cat === INTERNE) continue;
+    const m = mois[+t.date.slice(5, 7) - 1];
+    if (t.cat === REVENU || (!t.cat && t.amount > 0)) m.revReel += t.amount; else poser(m.reel, t.cat, t.item, -t.amount);
+  }
+  for (const o of occurrencesLibres(echeances, transactions, `${pre}01-01`, `${pre}12-31`)) {
+    if (o.e.cat === INTERNE) continue;
+    const m = mois[+o.date.slice(5, 7) - 1];
+    if (o.amount > 0) m.revPrevu += o.amount; else poser(m.prevu, o.e.cat, o.e.item, -o.amount);
+  }
+  return mois;
+}
+export const somme = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+
+// ---- Rapprochement ----
+export function noter(t, o) {
+  if (Math.sign(t.amount) !== Math.sign(o.amount)) return 0;
+  const j = Math.abs(ecartJours(t.date, o.date));
+  const ecart = Math.abs(t.amount - o.amount) / Math.max(1, Math.abs(o.amount));
+  const l = sansAccent(t.label);
+  const mot = sansAccent(o.e.motcle || '').trim();
+  const nom = mot ? l.includes(mot) : sansAccent(o.e.name).split(/[^A-Z0-9]+/).some(w => w.length > 3 && l.includes(w));
+  if (j > (o.e.every ? 10 : 31)) return 0;
+  if (nom && ecart <= 0.02) return 100 - j;
+  if (nom && ecart <= (mot ? 0.6 : 0.3)) return 60 - j;
+  if (ecart === 0 && j <= 5) return 55 - j;
+  return 0;
+}
+// Renvoie { surs:[{t,o}], proposes:[{t,o}] } : au plus une opération par échéance.
+export function rapprocher(transactions, libres) {
+  const paires = [];
+  for (const t of transactions) if (!t.link) for (const o of libres) { const n = noter(t, o); if (n) paires.push({ t, o, n }); }
+  paires.sort((a, b) => b.n - a.n);
+  const vusT = new Set(), vusO = new Set(), surs = [], proposes = [];
+  for (const p of paires) {
+    if (vusT.has(p.t.id) || vusO.has(p.o.cle)) continue;
+    vusT.add(p.t.id); vusO.add(p.o.cle);
+    (p.n > 60 ? surs : proposes).push(p);
+  }
+  return { surs, proposes };
+}
+
+// Somme à mettre de côté chaque mois pour les dépenses non mensuelles des 12 prochains mois.
+export function provision(libres, jour = aujourdhui()) {
+  let total = 0, parMois = 0;
+  for (const o of libres) {
+    if (o.e.every === 1 || o.amount >= 0 || o.date < jour) continue;
+    const m = Math.max(1, (+o.date.slice(0, 4) - +jour.slice(0, 4)) * 12 + +o.date.slice(5, 7) - +jour.slice(5, 7));
+    total -= o.amount; parMois -= o.amount / m;
+  }
+  return { total, parMois: Math.round(parMois) };
+}
