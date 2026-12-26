@@ -75,15 +75,16 @@ const INDICES = [
 ];
 
 // Reprend le classement de la dernière opération semblable, sinon les enseignes connues.
-export function devinerClassement(label, montant, transactions, familles) {
+export function devinerClassement(label, montant, transactions, familles, typeCompte = 'courant') {
   const cle = cleLibelle(label);
   if (cle) {
     let best = null;
     for (const t of transactions) if (t.cat && Math.sign(t.amount) === Math.sign(montant) && (!best || t.date > best.date) && cleLibelle(t.label) === cle) best = t;
     if (best) return { cat: best.cat, item: best.item || '' };
   }
-  if (montant > 0) return { cat: REVENU, item: '' };
   const l = sansAccent(label);
+  // Compte joint : les entrées sont des versements des titulaires, pas des revenus
+  if (montant > 0) return { cat: typeCompte === 'joint' || (typeCompte === 'epargne' && !/INTERET/.test(l)) ? INTERNE : REVENU, item: '' };
   for (const [cat, item, re] of INDICES) {
     const f = familles.find(f => f.id === cat);
     if (f && re.test(l)) return { cat, item: f.postes.includes(item) ? item : '' };
@@ -164,18 +165,25 @@ export function passageSous(compte, transactions, echeances, plancher, jours, pa
 
 // ---- Cumuls d'une année : [12] × { reel, prevu, revReel, revPrevu } ----
 // reel[famille][poste] en centimes, dépense comptée positivement.
-export function cumuls(annee, transactions, echeances) {
-  const mois = Array.from({ length: 12 }, () => ({ reel: {}, prevu: {}, revReel: 0, revPrevu: 0 }));
+// recu / emis : virements internes, comptés à part des dépenses et des revenus. compte vide = tous.
+export function cumuls(annee, transactions, echeances, compte = '') {
+  const vu = id => !compte || id === compte;
+  const mois = Array.from({ length: 12 }, () => ({ reel: {}, prevu: {}, revReel: 0, revPrevu: 0, recuReel: 0, recuPrevu: 0, emisReel: 0, emisPrevu: 0 }));
   const poser = (o, cat, item, v) => { const f = o[cat || ''] || (o[cat || ''] = {}); f[item || ''] = (f[item || ''] || 0) + v; };
   const pre = `${annee}-`;
   for (const t of transactions) {
-    if (!t.date.startsWith(pre) || t.cat === INTERNE) continue;
+    if (!t.date.startsWith(pre) || !vu(cptDe(t))) continue;
     const m = mois[+t.date.slice(5, 7) - 1];
-    if (t.cat === REVENU || (!t.cat && t.amount > 0)) m.revReel += t.amount; else poser(m.reel, t.cat, t.item, -t.amount);
+    if (t.cat === INTERNE) { if (t.amount > 0) m.recuReel += t.amount; else m.emisReel -= t.amount; } else if (t.cat === REVENU || (!t.cat && t.amount > 0)) m.revReel += t.amount; else poser(m.reel, t.cat, t.item, -t.amount);
   }
   for (const o of occurrencesLibres(echeances, transactions, `${pre}01-01`, `${pre}12-31`)) {
-    if (o.e.cat === INTERNE) continue;
     const m = mois[+o.date.slice(5, 7) - 1];
+    if (o.e.cat === INTERNE) {
+      if (vu(cptDe(o.e))) { if (o.amount > 0) m.recuPrevu += o.amount; else m.emisPrevu -= o.amount; }
+      if (o.e.vers && vu(o.e.vers)) m.recuPrevu -= o.amount;
+      continue;
+    }
+    if (!vu(cptDe(o.e))) continue;
     if (o.amount > 0) m.revPrevu += o.amount; else poser(m.prevu, o.e.cat, o.e.item, -o.amount);
   }
   return mois;

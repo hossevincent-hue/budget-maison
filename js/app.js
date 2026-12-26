@@ -107,7 +107,7 @@ const puce = id => h`<span class="puce" style="background:${couleur(id)}"></span
 const options = (cat, item, vide = 'À classer') => {
   const v = `${cat}|${item || ''}`, vus = new Set();
   const o = (val, t) => { vus.add(val); return h`<option value="${val}" ${val === v ? new Html('selected') : ''}>${t}</option>`; };
-  const corps = [vide !== null && o('|', vide), o(C.REVENU + '|', 'Revenus'), o(C.INTERNE + '|', 'Virement interne (hors dépenses)'),
+  const corps = [vide !== null && o('|', vide), o(C.REVENU + '|', 'Revenus'), o(C.INTERNE + '|', 'Virement interne (ni dépense ni revenu)'),
     S.fam.map(f => h`<optgroup label="${f.name}">${o(f.id + '|', f.name)}${f.postes.map(p => o(`${f.id}|${p}`, `${f.name} : ${p}`))}</optgroup>`)];
   return [corps, !vus.has(v) && o(v, `${nomFam(cat)}${item ? ' : ' + item : ''}`)];
 };
@@ -163,9 +163,11 @@ const valeur = (m, cat, item) => {
 };
 const totalMois = m => { const ids = new Set([...Object.keys(m.reel), ...Object.keys(m.prevu)]); return [...ids].reduce((a, c) => a + valeur(m, c), 0); };
 const revenuMois = m => m.revReel + (S.avecPrevu ? m.revPrevu : 0);
+const recuMois = m => m.recuReel + (S.avecPrevu ? m.recuPrevu : 0);
+const emisMois = m => m.emisReel + (S.avecPrevu ? m.emisPrevu : 0);
 
 function vueTableau() {
-  cumulA = C.cumuls(S.annee, vus(S.tx), vus(S.ech)); cumulP = C.cumuls(S.annee - 1, vus(S.tx), vus(S.ech));
+  cumulA = C.cumuls(S.annee, S.tx, S.ech, S.cpt); cumulP = C.cumuls(S.annee - 1, S.tx, S.ech, S.cpt);
   const vide = !S.tx.length && !S.ech.length;
   const prov = C.provision(vus(S.ech).length ? libres(J, C.iso(+J.slice(0, 4) + 1, +J.slice(5, 7) - 1, 28)).filter(o => o.e.cat !== C.INTERNE && (!S.cpt || C.cptDe(o.e) === S.cpt)) : []);
   let phrase; const cv = cptsVus();
@@ -215,10 +217,11 @@ function tableMois() {
   const cel = (c, i) => h`<td class="d">${C.euros(valeur(prec, c, i))}</td><td class="d"><b>${C.euros(valeur(cur, c, i))}</b></td><td class="d">${variation(valeur(cur, c, i), valeur(prec, c, i))}</td>`;
   const cel2 = (c, i) => h`<td class="d">${C.euros(cumul(jA, c, i))}</td><td class="d">${C.euros(cumul(jP, c, i))}</td>`;
   const T = f => [f(prec), f(cur), jA.reduce((a, x) => a + f(x), 0), jP.reduce((a, x) => a + f(x), 0)];
-  const [tp, tc, ta, tq] = T(totalMois), [rp, rc, ra, rq] = T(revenuMois);
+  const [tp, tc, ta, tq] = T(totalMois), [rp, rc, ra, rq] = T(revenuMois), VR = T(recuMois), VE = T(emisMois), virements = [...VR, ...VE].some(Boolean);
+  const bilan = T(x => revenuMois(x) + recuMois(x) - emisMois(x) - totalMois(x)), [bp, bc, ba, bq] = bilan;
   const bt = S.fam.reduce((a, f) => a + f.budget, 0);
   return h`<div class="tete"><h2>${C.MOIS[m][0].toUpperCase() + C.MOIS[m].slice(1)} ${S.annee}</h2><div class="outils"><button data-a="mois" data-d="-1" aria-label="Mois précédent">Précédent</button><button data-a="mois" data-d="1" aria-label="Mois suivant">Suivant</button></div></div>
-  ${lignes.length || rc || rp ? h`<div class="defile"><table class="t"><thead><tr><th>Famille</th><th class="d">${nomP}</th><th class="d">${C.MOIS[m]}</th><th class="d">Variation</th>${bud && h`<th class="d">Reste sur budget</th>`}<th class="d">Cumul ${S.annee}</th><th class="d">Même période ${S.annee - 1}</th></tr></thead><tbody>
+  ${lignes.length || rc || rp || virements ? h`<div class="defile"><table class="t"><thead><tr><th>Famille</th><th class="d">${nomP}</th><th class="d">${C.MOIS[m]}</th><th class="d">Variation</th>${bud && h`<th class="d">Reste sur budget</th>`}<th class="d">Cumul ${S.annee}</th><th class="d">Même période ${S.annee - 1}</th></tr></thead><tbody>
   ${lignes.map(c => {
     const o = S.ouvertes.has(c), postes = new Set(); [...jA, ...jP, prec].forEach(x => [x.reel, x.prevu].forEach(s => Object.keys(s[c] || {}).forEach(k => postes.add(k))));
     const b = fam(c)?.budget;
@@ -226,15 +229,16 @@ function tableMois() {
       o && [...postes].sort().map(p => h`<tr class="poste"><td>${p || 'Sans poste précis'}</td>${cel(c, p)}${bud && h`<td></td>`}${cel2(c, p)}</tr>`)];
   })}
   <tr class="tot"><td>Total des dépenses</td><td class="d">${C.euros(tp)}</td><td class="d">${C.euros(tc)}</td><td class="d">${variation(tc, tp)}</td>${bud && h`<td class="d">${C.euros(bt - tc)}</td>`}<td class="d">${C.euros(ta)}</td><td class="d">${C.euros(tq)}</td></tr>
-  <tr><td>Revenus</td><td class="d">${C.euros(rp)}</td><td class="d">${C.euros(rc)}</td><td class="d">${variation(rc, rp, true)}</td>${bud && h`<td></td>`}<td class="d">${C.euros(ra)}</td><td class="d">${C.euros(rq)}</td></tr>
-  <tr><td><b>Revenus moins dépenses</b></td>${[rp - tp, rc - tc].map(v => h`<td class="d"><b class="${v < 0 ? 'alerte' : ''}">${C.euros(v)}</b></td>`)}<td></td>${bud && h`<td></td>`}<td class="d">${C.euros(ra - ta)}</td><td class="d">${C.euros(rq - tq)}</td></tr>
+  ${[['Revenus', [rp, rc, ra, rq], 1, !virements || !!(rp || rc || ra || rq)], ['Virements internes reçus', VR, 1, VR.some(Boolean)], ['Virements internes émis', VE, -1, VE.some(Boolean)]].filter(l => l[3]).map(([nom, [p, c, a, q], s]) => h`<tr><td>${nom}</td><td class="d">${signe(s * p)}</td><td class="d">${signe(s * c)}</td><td class="d">${s > 0 ? variation(c, p, true) : c === p ? '=' : signe(p - c)}</td>${bud && h`<td></td>`}<td class="d">${signe(s * a)}</td><td class="d">${signe(s * q)}</td></tr>`)}
+  <tr><td><b>${virements ? 'Entrées moins sorties' : 'Revenus moins dépenses'}</b></td>${[bp, bc].map(v => h`<td class="d"><b class="${v < 0 ? 'alerte' : ''}">${signe(v)}</b></td>`)}<td></td>${bud && h`<td></td>`}<td class="d">${signe(ba)}</td><td class="d">${signe(bq)}</td></tr>
   </tbody></table></div><p class="petit doux">${S.avecPrevu ? 'Montants constatés, plus les échéances prévues qui ne sont pas encore rapprochées d\'une opération.' : 'Montants constatés uniquement.'}</p>` : h`<p class="doux">Aucune dépense constatée ni prévue sur ce mois.</p>`}`;
 }
 function tableAnnee() {
   const l = lignesFamilles(cumulA);
   return h`<div class="defile"><table class="t petit"><thead><tr><th>Famille</th>${C.MOIS_COURT.map(m => h`<th class="d">${m}</th>`)}<th class="d">Total</th></tr></thead><tbody>
   ${l.map(c => h`<tr><td>${nomFam(c)}</td>${cumulA.map(m => h`<td class="d">${C.eurosRond(valeur(m, c))}</td>`)}<td class="d"><b>${C.eurosRond(cumulA.reduce((a, m) => a + valeur(m, c), 0))}</b></td></tr>`)}
-  <tr class="tot"><td>Total</td>${cumulA.map(m => h`<td class="d">${C.eurosRond(totalMois(m))}</td>`)}<td class="d">${C.eurosRond(cumulA.reduce((a, m) => a + totalMois(m), 0))}</td></tr></tbody></table></div>`;
+  <tr class="tot"><td>Total</td>${cumulA.map(m => h`<td class="d">${C.eurosRond(totalMois(m))}</td>`)}<td class="d">${C.eurosRond(cumulA.reduce((a, m) => a + totalMois(m), 0))}</td></tr>
+  ${[['Revenus', revenuMois, 1], ['Virements reçus', recuMois, 1], ['Virements émis', emisMois, -1]].filter(l => cumulA.some(m => l[1](m))).map(([nom, f, s]) => h`<tr><td>${nom}</td>${cumulA.map(m => h`<td class="d">${signe(s * f(m), C.eurosRond)}</td>`)}<td class="d"><b>${signe(s * cumulA.reduce((a, m) => a + f(m), 0), C.eurosRond)}</b></td></tr>`)}</tbody></table></div>`;
 }
 
 function echelle(max) {
@@ -352,7 +356,7 @@ function preparer(r, nom) {
     // Même montant en sens inverse sur un autre compte à vous : virement interne
     const jum = S.tx.find(t => !pris.has(t.id) && C.cptDe(t) !== S.cptImp && t.amount === -o.amount && Math.abs(C.ecartJours(t.date, o.date)) <= 4 && (t.cat === C.INTERNE || /\bVIR/.test(C.sansAccent(`${t.label} ${o.label}`))));
     if (jum) { pris.add(jum.id); return { ...o, etat: 'neuf', garder: true, cat: C.INTERNE, item: '', jumeau: jum }; }
-    return { ...o, etat: 'neuf', garder: true, ...C.devinerClassement(o.label, o.amount, S.tx, S.fam) };
+    return { ...o, etat: 'neuf', garder: true, ...C.devinerClassement(o.label, o.amount, S.tx.filter(t => C.cptDe(t) === S.cptImp), S.fam, cptId(S.cptImp)?.type) };
   }).sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
   S.importe = { ...r, nom, ops };
 }
@@ -593,7 +597,9 @@ const formulaires = {
   async compte(d) {
     const c = edite, s = C.lireMontant(d.solde); if (s === null) return erreur('Solde illisible. Exemple : 1 234,56');
     const data = { name: d.name.trim(), type: d.type, solde: s, date: d.date, ordre: c?.ordre ?? S.cpts.reduce((a, x) => Math.max(a, x.ordre + 1), 0), ref: d.oublier ? '' : c?.ref || '' };
-    if (await sauver([{ col: 'comptes', id: c?.id || B.nouvelId(), data }], `« ${data.name} » enregistré.`)) dlg.close();
+    // Compte joint : les entrées déjà classées en revenus deviennent des virements internes si l'utilisateur le veut
+    const rev = c && d.type === 'joint' ? [['transactions', S.tx], ['echeances', S.ech]].flatMap(([col, l]) => l.filter(x => C.cptDe(x) === c.id && x.cat === C.REVENU).map(x => ({ col, id: x.id, data: { ...x, cat: C.INTERNE, item: '' } }))) : [];
+    if (await sauver([{ col: 'comptes', id: c?.id || B.nouvelId(), data }], `« ${data.name} » enregistré.${rev.length ? ` ${rev.length} entrée${rev.length > 1 ? 's' : ''} classée${rev.length > 1 ? 's' : ''} en revenus.` : ''}`, rev.length ? 'Passer en virements' : '', () => sauver(rev, 'Entrées classées en virements internes.'))) dlg.close();
   },
   alertes(d) {
     const seuil = C.lireMontant(d.seuil), plancher = C.lireMontant(d.plancher); if (seuil === null || plancher === null) return dire('Montant illisible. Exemple : 100');
