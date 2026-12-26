@@ -128,3 +128,8 @@ main{padding-top:1.25rem;padding-bottom:6rem;gap:1.25rem}
 .visionneuse img,.visionneuse canvas{max-width:100%;height:auto}
 label.bouton{display:inline-flex;align-items:center;white-space:nowrap}
 @media(max-width:800px){nav .n-reglages{display:none}}
+
+.bibliotheque{display:grid;gap:1.1rem}.accent{color:var(--accent)}
+.tags{display:flex;flex-wrap:wrap;gap:.45rem}
+.tags button{min-height:36px;padding:.35rem .75rem;font-size:.9rem;font-weight:500;border-radius:99px}
+.tags button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--sur-accent)}
