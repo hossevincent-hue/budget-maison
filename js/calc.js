@@ -58,6 +58,43 @@ export function cleLibelle(label) {
   return mots.slice(0, 2).join(' ');
 }
 
+// Deux libellés désignent-ils la même opération ? Un mot significatif en commun suffit.
+const motsDe = s => new Set(sansAccent(s).split(/[^A-Z0-9]+/).filter(w => w.length > 2 && !/\d/.test(w) && !VIDES.has(w)));
+export function semblables(a, b) {
+  const A = motsDe(a), B = motsDe(b); if (!A.size || !B.size) return true;
+  for (const w of A) if (B.has(w)) return true;
+  return false;
+}
+// Repère, parmi des opérations à importer (avec id), celles qui sont sans doute déjà enregistrées
+// sous une autre date (date d'opération ou de valeur, autre format de fichier). Renvoie Map(id importé → existante).
+export function dejaPresentes(ops, existantes) {
+  const ids = new Set(ops.map(o => o.id)), connus = new Set(existantes.map(t => t.id)), jours = ops.map(o => o.date).sort();
+  const min = jours[0], max = jours[jours.length - 1], paires = [], out = new Map(), pris = new Set();
+  // Une opération enregistrée, dans la période du fichier mais absente du fichier : c'est la même, datée autrement.
+  const orphelines = existantes.filter(t => t.source === 'releve' && !ids.has(t.id));
+  for (const o of ops) if (!connus.has(o.id)) for (const t of orphelines) {
+    const j = Math.abs(ecartJours(o.date, t.date)); if (t.amount !== o.amount || j > 5) continue;
+    const meme = semblables(o.label, t.label), dedans = t.date >= min && t.date <= max;
+    if (meme || (dedans && j <= 3)) paires.push({ o, t, n: j + (meme ? 0 : 10), sur: dedans });
+  }
+  paires.sort((a, b) => a.n - b.n);
+  for (const { o, t, sur } of paires) if (!out.has(o.id) && !pris.has(t.id)) { out.set(o.id, { t, sur }); pris.add(t.id); }
+  return out;
+}
+// Doublons déjà enregistrés : même montant, dates proches, libellés semblables.
+export function chercherDoublons(transactions) {
+  const l = [...transactions].sort((a, b) => a.amount - b.amount || (a.date < b.date ? -1 : 1)), pris = new Set(), out = [];
+  for (let i = 0; i < l.length; i++) for (let k = i + 1; k < l.length && l[k].amount === l[i].amount && ecartJours(l[k].date, l[i].date) <= 5; k++) {
+    const a = l[i], b = l[k], memeCompte = cptDe(a) === cptDe(b); if (pris.has(a.id) || pris.has(b.id)) continue;
+    // Même jour, même compte, même relevé : deux vrais achats identiques
+    if (memeCompte && a.date === b.date && a.source === 'releve' && b.source === 'releve') continue;
+    if (!memeCompte && a.date !== b.date) continue;
+    if (!semblables(a.label, b.label)) continue;
+    pris.add(a.id); pris.add(b.id); out.push([a, b]);
+  }
+  return out.sort((x, y) => x[0].date < y[0].date ? 1 : -1);
+}
+
 const INDICES = [
   ['alimentation', 'Courses', /CARREFOUR|LECLERC|AUCHAN|INTERMARCHE|LIDL|ALDI|MONOPRIX|FRANPRIX|CASINO|PICARD|BIOCOOP|SUPER U|HYPER U|BOULANG|GRAND FRAIS/],
   ['transports', 'Carburant', /TOTALENERGIES|STATION|ESSO|SHELL|CARBURANT|AVIA\b/],
