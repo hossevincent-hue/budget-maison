@@ -26,7 +26,7 @@ const RYTHMES = { 1: 'Tous les mois', 2: 'Tous les 2 mois', 3: 'Tous les 3 mois'
 const J = C.aujourdhui();
 const S = {
   user: null, vue: 'tableau', annee: +J.slice(0, 4), mois: +J.slice(5, 7) - 1, avecPrevu: true, ouvertes: new Set(), moisParMois: false,
-  tx: [], ech: [], fam: [], cpts: [], docs: [], reg: {}, cpt: '', cptImp: C.PRINCIPAL, charge: {}, erreur: '', importe: null, prop: [], filtre: { q: '', cat: '*', mois: '' }, fdoc: { q: '', cat: '', tag: '' },
+  tx: [], ech: [], fam: [], cpts: [], docs: [], reg: {}, cpt: '', cptImp: C.PRINCIPAL, charge: {}, erreur: '', importe: null, prop: [], filtre: { q: '', cat: '*', mois: '' }, fdoc: { q: '', cat: '', tag: '' }, tri: { ops: { k: 'date', s: -1 }, imp: { k: 'date', s: -1 } },
 };
 let stopEcoute = null, amorce = false, amorceC = false;
 
@@ -111,6 +111,18 @@ const options = (cat, item, vide = 'À classer') => {
     S.fam.map(f => h`<optgroup label="${f.name}">${o(f.id + '|', f.name)}${f.postes.map(p => o(`${f.id}|${p}`, `${f.name} : ${p}`))}</optgroup>`)];
   return [corps, !vus.has(v) && o(v, `${nomFam(cat)}${item ? ' : ' + item : ''}`)];
 };
+// ---- Tri des listes ----
+const CLES = { date: t => t.date, label: t => t.label, cat: t => `${t.cat ? nomFam(t.cat) : ''} ${t.item || ''}`, compte: t => nomCpt(t), amount: t => t.amount };
+const NOMS_TRI = { date: 'Date', label: 'Libellé', cat: 'Classement', compte: 'Compte', amount: 'Montant' };
+const collateur = new Intl.Collator('fr', { sensitivity: 'base', numeric: true });
+const comparer = (a, b) => typeof a === 'number' ? a - b : collateur.compare(a, b);
+// À égalité, la plus récente d'abord
+const trierPar = (l, { k, s }) => [...l].sort((a, b) => s * comparer(CLES[k](a), CLES[k](b)) || comparer(b.date, a.date));
+const thTri = (liste, k, cls = '') => { const t = S.tri[liste], on = t.k === k; return h`<th class="${cls}" aria-sort="${on ? (t.s > 0 ? 'ascending' : 'descending') : 'none'}"><button class="th" data-a="trier-col" data-l="${liste}" data-k="${k}">${NOMS_TRI[k]}</button></th>`; };
+// Dans les fenêtres, on déplace les lignes sans toucher aux cases cochées
+const thDom = (k, nom, cls = '') => h`<th class="${cls}" aria-sort="none"><button type="button" class="th" data-a="trier-dom" data-k="${k}">${nom}</button></th>`;
+const donneesTri = t => h`data-date="${t.date}" data-label="${t.label}" data-amount="${t.amount}"`;
+
 const signe = (v, f = C.euros) => (v > 0 ? '+' : '') + f(v);
 // Comptes : S.cpt vide = tous les comptes
 const plusieurs = () => S.cpts.length > 1;
@@ -309,20 +321,23 @@ function bulle(el, G, bw, contenu) {
 // ---- Opérations ----
 function vueOperations() {
   const mois = [...new Set(S.tx.map(t => t.date.slice(0, 7)))];
-  return h`<div class="tete"><h1>Opérations</h1><div class="outils">${S.tx.length > 1 && h`<button data-a="doublons">Chercher les doublons</button>`}<button class="fort" data-a="nouvelle-op">Ajouter une opération</button></div></div>
+  return h`<div class="tete"><h1>Opérations</h1><div class="outils">${S.tx.length > 1 && h`<button data-a="doublons">Chercher les doublons</button>`}${S.tx.length > 0 && h`<button data-a="export-csv">Exporter</button>`}<button class="fort" data-a="nouvelle-op">Ajouter une opération</button></div></div>
   <div class="grille"><label class="champ">Rechercher<input type="search" data-i="q" value="${S.filtre.q}" placeholder="Libellé ou montant"></label>
   <label class="champ">Mois<select data-c="fmois"><option value="">Tous les mois</option>${mois.map(m => h`<option value="${m}" ${m === S.filtre.mois ? new Html('selected') : ''}>${C.MOIS[+m.slice(5) - 1]} ${m.slice(0, 4)}</option>`)}</select></label>
   ${plusieurs() && h`<label class="champ">Compte<select data-c="fcpt">${optCpts(S.cpt, 'Tous les comptes')}</select></label>`}
   <label class="champ">Famille<select data-c="fcat">${[['*', 'Toutes'], ['', 'À classer'], ...S.fam.map(f => [f.id, f.name]), [C.REVENU, 'Revenus'], [C.INTERNE, 'Virements internes']].map(([v, t]) => h`<option value="${v}" ${v === S.filtre.cat ? new Html('selected') : ''}>${t}</option>`)}</select></label></div>
   <section class="bloc" id="liste">${listeOperations()}</section>`;
 }
-function listeOperations() {
+function operationsVues() {
   const { q, cat, mois } = S.filtre, Q = C.sansAccent(q), mq = C.lireMontant(q);
-  const l = vus(S.tx).filter(t => (cat === '*' || t.cat === cat) && (!mois || t.date.startsWith(mois)) && (!q || C.sansAccent(`${t.label} ${t.note}`).includes(Q) || (mq !== null && Math.abs(t.amount) === Math.abs(mq))));
+  return trierPar(vus(S.tx).filter(t => (cat === '*' || t.cat === cat) && (!mois || t.date.startsWith(mois)) && (!q || C.sansAccent(`${t.label} ${t.note}`).includes(Q) || (mq !== null && Math.abs(t.amount) === Math.abs(mq)))), S.tri.ops);
+}
+function listeOperations() {
+  const l = operationsVues();
   if (!S.tx.length) return h`<p>Aucune opération pour l'instant. Importez un relevé, ou ajoutez une opération à la main.</p><div><button class="fort" data-a="vue" data-v="releves">Importer un relevé</button></div>`;
   if (!l.length) return h`<p>Aucune opération ne correspond à ces filtres.</p>`;
-  return h`<p class="doux petit">${l.length} opération${l.length > 1 ? 's' : ''}, total ${C.euros(l.reduce((a, t) => a + t.amount, 0))}${l.length > 300 && '. Les 300 plus récentes sont affichées'}</p>
-  <div class="defile"><table class="t"><thead><tr><th>Date</th><th>Libellé</th><th>Classement</th><th class="d">Montant</th><th></th></tr></thead><tbody>${l.slice(0, 300).map(t => h`<tr><td class="num">${C.dateFr(t.date)}</td><td class="lib">${t.label}${plusieurs() && h`<br><span class="petit doux">${nomCpt(t)}</span>`}${docsDe(t.id).map(d => h`<br><button class="lien petit" data-a="voir-doc" data-id="${d.id}">${d.name}</button>`)}${t.link && h`<br><span class="petit ok">Rapprochée : ${S.ech.find(e => e.id === t.link.split('|')[0])?.name || 'échéance supprimée'}</span>`}${t.note && h`<br><span class="petit doux">${t.note}</span>`}</td><td><select data-c="classer" data-id="${t.id}" class="${t.cat ? '' : 'vide'}" aria-label="Classement de ${t.label}">${options(t.cat, t.item)}</select></td><td class="d ${t.amount > 0 ? 'ok' : ''}">${signe(t.amount)}</td><td class="actions"><button data-a="editer-op" data-id="${t.id}">Modifier</button></td></tr>`)}</tbody></table></div>`;
+  return h`<p class="doux petit">${l.length} opération${l.length > 1 ? 's' : ''}, total ${C.euros(l.reduce((a, t) => a + t.amount, 0))}${l.length > 300 && '. Les 300 premières sont affichées ; l\'export les contient toutes'}</p>
+  <div class="defile"><table class="t"><thead><tr>${thTri('ops', 'date')}${thTri('ops', 'label')}${thTri('ops', 'cat')}${thTri('ops', 'amount', 'd')}<th></th></tr></thead><tbody>${l.slice(0, 300).map(t => h`<tr><td class="num">${C.dateFr(t.date)}</td><td class="lib">${t.label}${plusieurs() && h`<br><span class="petit doux">${nomCpt(t)}</span>`}${docsDe(t.id).map(d => h`<br><button class="lien petit" data-a="voir-doc" data-id="${d.id}">${d.name}</button>`)}${t.link && h`<br><span class="petit ok">Rapprochée : ${S.ech.find(e => e.id === t.link.split('|')[0])?.name || 'échéance supprimée'}</span>`}${t.note && h`<br><span class="petit doux">${t.note}</span>`}</td><td><select data-c="classer" data-id="${t.id}" class="${t.cat ? '' : 'vide'}" aria-label="Classement de ${t.label}">${options(t.cat, t.item)}</select></td><td class="d ${t.amount > 0 ? 'ok' : ''}">${signe(t.amount)}</td><td class="actions"><button data-a="editer-op" data-id="${t.id}">Modifier</button></td></tr>`)}</tbody></table></div>`;
 }
 
 // ---- Abonnements et prévisions ----
@@ -379,7 +394,7 @@ function demanderTri(revoir) {
   const garde = o => o.choix ? o.choix === 'garde' : !o.dbl.retirer, k = l.filter(garde).length;
   ouvrir(h`<form data-form="tri"><h2>${l.length} ligne${l.length > 1 ? 's' : ''} en double dans ce relevé</h2><p>Voulez-vous les conserver ? Les lignes non cochées sont supprimées de la lecture et ne seront pas importées.</p>
   <div class="outils"><button type="button" data-a="tri-tout" data-v="">Tout supprimer</button><button type="button" data-a="tri-tout" data-v="1">Tout conserver</button></div>
-  <div class="defile"><table class="t"><thead><tr><th>Conserver</th><th>Ligne du relevé</th><th class="d">Montant</th></tr></thead><tbody>${l.map(o => h`<tr><td><input type="checkbox" name="${o.id}" data-c="tri" aria-label="Conserver ${o.label}" ${garde(o) ? new Html('checked') : ''}></td><td class="lib">${C.dateFr(o.date)}, ${o.label}<br><span class="petit alerte">${MOTIFS[o.dbl.type]} : </span><span class="petit doux">${C.dateFr(o.dbl.ref.date)}, ${o.dbl.ref.label}</span></td><td class="d">${signe(o.amount)}</td></tr>`)}</tbody></table></div>
+  <div class="defile"><table class="t"><thead><tr><th>Conserver</th><th aria-sort="none"><button type="button" class="th" data-a="trier-dom" data-k="date">Date</button> <button type="button" class="th" data-a="trier-dom" data-k="label">Libellé</button></th>${thDom('amount', 'Montant', 'd')}</tr></thead><tbody>${l.map(o => h`<tr ${donneesTri(o)}><td><input type="checkbox" name="${o.id}" data-c="tri" aria-label="Conserver ${o.label}" ${garde(o) ? new Html('checked') : ''}></td><td class="lib">${C.dateFr(o.date)}, ${o.label}<br><span class="petit alerte">${MOTIFS[o.dbl.type]} : </span><span class="petit doux">${C.dateFr(o.dbl.ref.date)}, ${o.dbl.ref.label}</span></td><td class="d">${signe(o.amount)}</td></tr>`)}</tbody></table></div>
   <div class="pied"><button type="button" class="gauche" data-a="annuler-import">Annuler l'import</button><button class="fort" id="ok-tri">${libTri(l.length, k)}</button></div></form>`);
 }
 function apercu() {
@@ -395,7 +410,7 @@ function apercu() {
   ${r.format === 'PDF' && h`<p class="avis">Un PDF n'a pas de structure fixe : comparez ces deux totaux à ceux du relevé avant d'importer. Cliquez sur un montant pour inverser débit et crédit.</p>`}
   ${r.comptes > 1 && h`<p class="avis mal">Ce fichier contient ${r.comptes} comptes différents : téléchargez un fichier par compte.</p>`}
   ${r.acct && cptId(S.cptImp)?.ref && cptId(S.cptImp).ref !== r.acct && h`<p class="avis mal">Ce fichier vient d'un compte finissant par ${r.acct}, alors que ${cptId(S.cptImp).name} finit par ${cptId(S.cptImp).ref}. Vérifiez le compte choisi en haut de la page.</p>`}
-  <div class="defile"><table class="t"><thead><tr><th>Importer</th><th>Date</th><th>Libellé</th><th>Classement</th><th class="d">Montant</th></tr></thead><tbody>${r.ops.map((o, i) => o.choix !== 'retire' && h`<tr><td><input type="checkbox" data-c="garder" data-n="${i}" aria-label="Importer ${o.label}" ${o.garder ? new Html('checked') : ''}></td><td class="num">${C.dateFr(o.date)}</td><td class="lib">${o.label}${o.dbl && h`<br><span class="petit alerte">${MOTIFS[o.dbl.type]}${o.choix === 'garde' && ', conservée'}</span>`}${o.jumeau && h`<br><span class="petit ok">Virement avec ${nomCpt(o.jumeau)}</span>`}${o.etat === 'main' && h`<br><span class="petit ok">Remplace votre saisie « ${o.manuel.label} »</span>`}</td><td>${h`<select data-c="cat-import" data-n="${i}" class="${o.cat ? '' : 'vide'}" aria-label="Classement">${options(o.cat, o.item)}</select>`}</td><td class="d">${r.format === 'PDF' ? h`<button class="lien num" data-a="inverser" data-n="${i}" title="Inverser débit et crédit">${signe(o.amount)}</button>` : signe(o.amount)}</td></tr>`)}</tbody></table></div>
+  <div class="defile"><table class="t"><thead><tr><th>Importer</th>${thTri('imp', 'date')}${thTri('imp', 'label')}${thTri('imp', 'cat')}${thTri('imp', 'amount', 'd')}</tr></thead><tbody>${trierPar(r.ops.map((o, i) => ({ ...o, i })), S.tri.imp).map(({ i, ...o }) => o.choix !== 'retire' && h`<tr><td><input type="checkbox" data-c="garder" data-n="${i}" aria-label="Importer ${o.label}" ${o.garder ? new Html('checked') : ''}></td><td class="num">${C.dateFr(o.date)}</td><td class="lib">${o.label}${o.dbl && h`<br><span class="petit alerte">${MOTIFS[o.dbl.type]}${o.choix === 'garde' && ', conservée'}</span>`}${o.jumeau && h`<br><span class="petit ok">Virement avec ${nomCpt(o.jumeau)}</span>`}${o.etat === 'main' && h`<br><span class="petit ok">Remplace votre saisie « ${o.manuel.label} »</span>`}</td><td>${h`<select data-c="cat-import" data-n="${i}" class="${o.cat ? '' : 'vide'}" aria-label="Classement">${options(o.cat, o.item)}</select>`}</td><td class="d">${r.format === 'PDF' ? h`<button class="lien num" data-a="inverser" data-n="${i}" title="Inverser débit et crédit">${signe(o.amount)}</button>` : signe(o.amount)}</td></tr>`)}</tbody></table></div>
   <div class="pied"><button class="fort" data-a="importer" ${g.length ? '' : new Html('disabled')}>Importer ${g.length} opération${g.length > 1 ? 's' : ''}</button></div>`}</section>`;
 }
 function blocRapprochement() {
@@ -580,6 +595,23 @@ async function voirDocument(id) {
   } catch (e) { console.error(e); if (z.isConnected) z.innerHTML = '<p class="alerte">Le fichier n\'a pas pu être chargé. Vérifiez la connexion internet, puis réessayez.</p>'; }
 }
 function confirmerSuppressionDoc(id) { const d = S.docs.find(x => x.id === id); ouvrir(h`<div style="display:grid;gap:1rem"><h2>Supprimer « ${d.name} » ?</h2><p>Le document et ses ${d.pages.length} page${d.pages.length > 1 ? 's' : ''} seront effacés définitivement.</p><div class="pied"><button data-a="fermer">Annuler</button><button class="danger" data-a="suppr-doc-oui" data-id="${id}">Supprimer</button></div></div>`); }
+// ---- Export CSV ----
+function formExport() {
+  const n = S.vue === 'operations' ? operationsVues().length : S.tx.length, filtre = S.vue === 'operations' && n < S.tx.length, t = S.tri.ops;
+  ouvrir(h`<form data-form="export" class="grille"><h2 class="large">Exporter les opérations</h2>
+  ${filtre && h`<label class="champ large">Opérations<select name="quoi"><option value="vues">Celles affichées avec vos filtres (${n})</option><option value="tout">Toutes (${S.tx.length})</option></select></label>`}
+  <label class="champ">Trier par<select name="k">${Object.entries(NOMS_TRI).filter(([k]) => k !== 'compte' || plusieurs()).map(([k, v]) => h`<option value="${k}" ${k === t.k ? new Html('selected') : ''}>${v}</option>`)}</select></label>
+  <label class="champ">Ordre<select name="s"><option value="1">Croissant (A à Z)</option><option value="-1" ${t.s < 0 ? new Html('selected') : ''}>Décroissant (Z à A)</option></select></label>
+  <p class="large petit doux">Fichier CSV, à ouvrir dans Excel ou Google Sheets. Croissant : dates les plus anciennes ou plus grosses dépenses d'abord. Décroissant : dates les plus récentes ou plus grosses rentrées d'abord.</p>
+  <div class="large">${pied(null, 'Télécharger')}</div></form>`);
+}
+function exporter(d) {
+  const q = s => { s = String(s ?? ''); if (/^[=+\-@\t]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
+  const l = trierPar(d.quoi === 'vues' ? operationsVues() : S.tx, { k: d.k, s: +d.s });
+  telecharger(`operations-${J}.csv`, '\ufeff' + ['Date;Libellé;Montant;Famille;Poste;Compte;Note', ...l.map(t => [C.dateFr(t.date), q(t.label), (t.amount / 100).toFixed(2).replace('.', ','), q(nomFam(t.cat)), q(t.item), q(nomCpt(t)), q(t.note)].join(';'))].join('\r\n'), 'text/csv');
+  dlg.close(); dire(`${l.length} opération${l.length > 1 ? 's' : ''} exportée${l.length > 1 ? 's' : ''}.`);
+}
+
 // ---- Nettoyage des doublons ----
 let paires = [];
 const poids = t => (docsDe(t.id).length ? 8 : 0) + (t.link ? 4 : 0) + (t.source === 'releve' ? 2 : 0) + (t.cat ? 1 : 0);
@@ -589,7 +621,7 @@ function fenetreDoublons() {
   const lig = t => h`${C.dateFr(t.date)}, ${t.label}<br><span class="petit doux">${nomCpt(t)}, ${t.source === 'manuel' ? 'saisie à la main' : 'relevé'}${t.link && ', rapprochée'}</span>`;
   ouvrir(paires.length ? h`<form data-form="doublons"><h2>${paires.length} doublon${paires.length > 1 ? 's' : ''} possible${paires.length > 1 ? 's' : ''}</h2><p>Même montant, dates proches et libellés semblables. Cochez seulement les vrais doublons : deux achats identiques à quelques jours d'écart peuvent être normaux.</p>
   <label class="case"><input type="checkbox" data-c="tout-doublons"> Tout cocher</label>
-  <div class="defile"><table class="t"><thead><tr><th>Supprimer</th><th>Lignes</th><th class="d">Montant</th></tr></thead><tbody>${paires.map((p, i) => h`<tr><td><input type="checkbox" name="d${i}" aria-label="Supprimer le doublon ${p.suppr.label}"></td><td class="lib"><b>Supprimée</b> : ${lig(p.suppr)}<br><b>Gardée</b> : ${lig(p.garde)}</td><td class="d">${C.euros(p.garde.amount)}</td></tr>`)}</tbody></table></div>${pied(null, 'Supprimer les lignes cochées')}</form>` : h`<div style="display:grid;gap:1rem"><h2>Aucun doublon trouvé</h2><p>Aucune paire d'opérations avec le même montant, des dates proches et des libellés semblables.</p><div class="pied"><button class="fort" data-a="fermer">Fermer</button></div></div>`);
+  <div class="defile"><table class="t"><thead><tr><th>Supprimer</th><th aria-sort="none"><button type="button" class="th" data-a="trier-dom" data-k="date">Date</button> <button type="button" class="th" data-a="trier-dom" data-k="label">Libellé</button></th>${thDom('amount', 'Montant', 'd')}</tr></thead><tbody>${paires.map((p, i) => h`<tr ${donneesTri(p.suppr)}><td><input type="checkbox" name="d${i}" aria-label="Supprimer le doublon ${p.suppr.label}"></td><td class="lib"><b>Supprimée</b> : ${lig(p.suppr)}<br><b>Gardée</b> : ${lig(p.garde)}</td><td class="d">${C.euros(p.garde.amount)}</td></tr>`)}</tbody></table></div>${pied(null, 'Supprimer les lignes cochées')}</form>` : h`<div style="display:grid;gap:1rem"><h2>Aucun doublon trouvé</h2><p>Aucune paire d'opérations avec le même montant, des dates proches et des libellés semblables.</p><div class="pied"><button class="fort" data-a="fermer">Fermer</button></div></div>`);
 }
 function formAssocier(cle, date) {
   const e = S.ech.find(x => x.id === cle.split('|')[0]); if (!e) return;
@@ -645,6 +677,7 @@ const formulaires = {
     return sauver([{ col: 'reglages', id: 'alertes', data: { actif: !!d.actif, jours: +d.jours, seuil: Math.abs(seuil), plancher } }], 'Alertes enregistrées.');
   },
   document: d => enregistrerDocument(d),
+  export: d => exporter(d),
   tri(d, f) { for (const x of f.querySelectorAll('[data-c=tri]')) { const o = S.importe.ops.find(y => y.id === x.name); o.choix = x.checked ? 'garde' : 'retire'; o.garder = x.checked; } dlg.close(); dessiner(); },
   async doublons(d) {
     const l = paires.filter((_, i) => d[`d${i}`]); if (!l.length) return erreur('Cochez au moins une ligne.');
@@ -670,6 +703,17 @@ const actions = {
   async 'envoyer-verif'() { try { await B.envoyerVerification(); dire('Mail envoyé. Pensez à regarder les indésirables.'); } catch (e) { dire(erreurAuth(e)); } },
   async verifier() { try { const u = await B.actualiserUtilisateur(); u.emailVerified ? surUtilisateur(u) : dire('Adresse pas encore confirmée. Cliquez sur le lien du mail, puis réessayez.'); } catch (e) { dire(erreurAuth(e)); } },
   doublons: () => fenetreDoublons(),
+  'trier-col': d => {
+    const t = S.tri[d.l]; S.tri[d.l] = t.k === d.k ? { k: d.k, s: -t.s } : { k: d.k, s: d.k === 'date' ? -1 : 1 };
+    if (d.l === 'ops') $('#liste').innerHTML = listeOperations(); else dessiner();
+    $(`[data-a=trier-col][data-l=${d.l}][data-k=${d.k}]`)?.focus();
+  },
+  'trier-dom': (d, b) => {
+    const s = b.dataset.s === '1' ? -1 : 1, tb = $('tbody', b.closest('table')), v = r => d.k === 'amount' ? +r.dataset.amount : r.dataset[d.k];
+    b.closest('tr').querySelectorAll('.th').forEach(x => { delete x.dataset.s; }); b.dataset.s = s;
+    b.closest('tr').querySelectorAll('th[aria-sort]').forEach(x => x.setAttribute('aria-sort', 'none')); b.closest('th').setAttribute('aria-sort', s > 0 ? 'ascending' : 'descending');
+    tb.append(...[...tb.rows].sort((x, y) => s * comparer(v(x), v(y))));
+  },
   'nouvelle-op': () => formOperation(null),
   'editer-op': d => formOperation(S.tx.find(t => t.id === d.id)),
   'suppr-op': async () => { const t = edite; dlg.close(); await sauver([{ col: 'transactions', id: t.id, data: null }], 'Opération supprimée.', 'Annuler', () => sauver([{ col: 'transactions', id: t.id, data: t }], 'Opération rétablie.')); },
@@ -716,10 +760,7 @@ const actions = {
   ecarter: d => { const [id, m] = d.cle.split('|'), e = S.ech.find(x => x.id === id); return sauver([{ col: 'echeances', id, data: { ...e, skips: [...(e.skips || []), m] } }], `« ${e.name} » écarté pour ce mois.`, 'Annuler', () => sauver([{ col: 'echeances', id, data: e }])); },
   async 'copier-lien'() { try { await navigator.clipboard.writeText(B.lienConfig()); dire('Lien copié. Ouvrez-le sur l\'autre appareil.'); } catch { dire('Copie refusée par le navigateur.'); } },
   'export-json': () => telecharger(`budget-sauvegarde-${J}.json`, JSON.stringify({ version: 1, transactions: S.tx, echeances: S.ech, familles: S.fam, reglages: Object.values(S.reg), comptes: S.cpts }), 'application/json'),
-  'export-csv': () => {
-    const q = s => { s = String(s ?? ''); if (/^[=+\-@\t]/.test(s)) s = `'${s}`; return `"${s.replace(/"/g, '""')}"`; };
-    telecharger(`operations-${J}.csv`, '\ufeff' + ['Date;Libellé;Montant;Famille;Poste;Note', ...S.tx.map(t => [C.dateFr(t.date), q(t.label), (t.amount / 100).toFixed(2).replace('.', ','), q(nomFam(t.cat)), q(t.item), q(t.note)].join(';'))].join('\r\n'), 'text/csv');
-  },
+  'export-csv': () => formExport(),
 };
 document.addEventListener('click', e => {
   const m = e.target.closest('.col[data-m]'); if (m) { S.mois = +m.dataset.m; return dessiner(); }
