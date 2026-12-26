@@ -117,3 +117,14 @@ main{padding-top:1.25rem;padding-bottom:6rem;gap:1.25rem}
 }
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
 @media print{nav,.outils,#toast{display:none!important}.cadre{display:block}}
+
+.reglages-mobile{justify-self:end}
+.biblio{display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:1rem}
+.biblio button{display:grid;gap:.25rem;align-content:start;text-align:left;padding:.6rem;font-weight:400;overflow-wrap:anywhere}
+.vig{display:grid;place-items:center;height:170px;background:var(--creux);border-radius:5px;overflow:hidden;color:var(--encre2)}
+.vig img{width:100%;height:100%;object-fit:cover;object-position:top}
+.pages{display:flex;flex-wrap:wrap;gap:.8rem;align-items:center}.pages figure{margin:0;display:grid;justify-items:center;gap:.2rem}.pages img{height:120px;border-radius:5px;border:1px solid var(--trait)}
+.visionneuse{display:grid;gap:.8rem;justify-items:center;background:var(--creux);border-radius:8px;padding:.8rem}
+.visionneuse img,.visionneuse canvas{max-width:100%;height:auto}
+label.bouton{display:inline-flex;align-items:center;white-space:nowrap}
+@media(max-width:800px){nav .n-reglages{display:none}}

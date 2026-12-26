@@ -16,7 +16,8 @@ service cloud.firestore {
     match /transactions/{id} {
       allow read, delete: if proprietaire();
       allow create, update: if proprietaire()
-        && request.resource.data.keys().hasOnly(['date', 'label', 'amount', 'cat', 'item', 'source', 'link', 'note'])
+        && request.resource.data.keys().hasOnly(['date', 'label', 'amount', 'cat', 'item', 'source', 'link', 'note', 'compte'])
+        && texte(request.resource.data.get('compte', ''), 60)
         && jour(request.resource.data.date)
         && texte(request.resource.data.label, 200)
         && request.resource.data.amount is int
@@ -30,7 +31,9 @@ service cloud.firestore {
     match /echeances/{id} {
       allow read, delete: if proprietaire();
       allow create, update: if proprietaire()
-        && request.resource.data.keys().hasOnly(['type', 'name', 'amount', 'sens', 'cat', 'item', 'every', 'start', 'end', 'motcle', 'changes', 'skips'])
+        && request.resource.data.keys().hasOnly(['type', 'name', 'amount', 'sens', 'cat', 'item', 'every', 'start', 'end', 'motcle', 'changes', 'skips', 'compte', 'vers'])
+        && texte(request.resource.data.get('compte', ''), 60)
+        && texte(request.resource.data.get('vers', ''), 60)
         && request.resource.data.type in ['abonnement', 'prevision']
         && texte(request.resource.data.name, 80)
         && request.resource.data.amount is int && request.resource.data.amount > 0
@@ -56,6 +59,47 @@ service cloud.firestore {
         && request.resource.data.budget is int && request.resource.data.budget >= 0;
     }
 
+    match /comptes/{id} {
+      allow read, delete: if proprietaire();
+      allow create, update: if proprietaire()
+        && request.resource.data.keys().hasOnly(['name', 'type', 'solde', 'date', 'ordre', 'ref'])
+        && texte(request.resource.data.name, 60)
+        && request.resource.data.type in ['courant', 'joint', 'epargne']
+        && request.resource.data.solde is int
+        && (request.resource.data.date == '' || jour(request.resource.data.date))
+        && request.resource.data.ordre is int
+        && texte(request.resource.data.ref, 4);
+    }
+
+    match /documents/{id} {
+      allow read, delete: if proprietaire();
+      allow create, update: if proprietaire()
+        && request.resource.data.keys().hasOnly(['name', 'cat', 'date', 'garantie', 'op', 'note', 'pages', 'vignette'])
+        && texte(request.resource.data.name, 80)
+        && request.resource.data.cat in ['facture', 'garantie', 'contrat', 'impots', 'autre']
+        && jour(request.resource.data.date)
+        && (request.resource.data.garantie == '' || jour(request.resource.data.garantie))
+        && texte(request.resource.data.op, 80)
+        && texte(request.resource.data.note, 500)
+        && request.resource.data.pages is list && request.resource.data.pages.size() <= 20
+        && texte(request.resource.data.vignette, 100000);
+    }
+    // Contenu des photos et PDF, en morceaux de moins de 1 Mo.
+    match /fichiers/{id} {
+      allow read, delete: if proprietaire();
+      allow create, update: if proprietaire()
+        && request.resource.data.keys().hasOnly(['d'])
+        && request.resource.data.d is bytes && request.resource.data.d.size() <= 900000;
+    }
+
+    match /reglages/alertes {
+      allow create, update: if proprietaire()
+        && request.resource.data.keys().hasOnly(['actif', 'jours', 'seuil', 'plancher'])
+        && request.resource.data.actif is bool
+        && request.resource.data.jours in [3, 7, 14, 30]
+        && request.resource.data.seuil is int
+        && request.resource.data.plancher is int;
+    }
     match /reglages/compte {
       allow read, delete: if proprietaire();
       allow create, update: if proprietaire()

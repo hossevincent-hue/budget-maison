@@ -19,6 +19,8 @@ Application web de suivi du budget familial : dépenses par famille, trésorerie
 
 - `js/calc.js` : montants en centimes, échéances, cumuls, trésorerie, rapprochement
 - `js/import.js` : lecture CSV, OFX, QIF et PDF
-- `js/store.js` : connexion et Firestore
+- `js/store.js` : connexion, Firestore et fichiers joints
+- `js/documents.js` : photos et PDF de la bibliothèque
+- `alertes/` : script Google qui envoie les alertes par mail
 - `js/app.js` : écrans
 - `vendor/` : SDK Firebase, pdf.js et polices, hébergés ici pour ne dépendre d'aucun autre site
